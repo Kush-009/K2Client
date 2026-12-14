@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "k2client",
+  "version": "${version}",
+  "name": "K2Client",
+  "description": "Local-world block finder and mining experiment",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.k2.client.K2Client"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
