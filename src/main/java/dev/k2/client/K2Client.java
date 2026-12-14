@@ -20,13 +20,21 @@ import net.minecraft.resources.Identifier;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.state.BlockState;
 
 public final class K2Client implements ClientModInitializer {
     private static final int COOLDOWN = 600;
     final ClientSettings config = ClientSettings.load();
     private KeyMapping menuKey;
     private final Deque<BlockPos> route = new ArrayDeque<>();
-    private BlockPos previousStep;
+    private BlockPos previousStep, obstruction, explorationGoal;
+    private final Set<BlockPos> visitedFrontiers=new HashSet<>();
+    private int obstructionTicks, placementAttempts, nextPlacement, explorationCount;
+    private static final Set<String> DIGGABLE=Set.of(
+        "stone","deepslate","cobblestone","cobbled_deepslate","dirt","coarse_dirt","rooted_dirt","grass_block","granite","diorite","andesite","tuff","calcite","netherrack","blackstone","basalt","smooth_basalt","end_stone","sandstone","red_sandstone","clay","terracotta","mud","packed_mud","dripstone_block","moss_block");
+    private static final Set<String> BRIDGE_BLOCKS=Set.of("cobblestone","cobbled_deepslate","stone","dirt","netherrack","blackstone","andesite","granite","diorite","tuff","end_stone");
     private int stuckTicks, replans, mined, limit, radius, scanY, scanBudget;
     private boolean jumping, sprinting, eating;
     private String targetText = "hopper";
@@ -87,10 +95,11 @@ public final class K2Client implements ClientModInitializer {
     private void stop(Minecraft mc) {
         release(mc); running = recovering = false; targets.clear(); wanted.clear();
         route.clear(); navigating=false; destination=null; mined=limit=0;
+        explorationGoal=null;visitedFrontiers.clear();explorationCount=0;obstruction=null;
         origin = nearest = miningTarget = null; previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
-        release(mc); running = false; miningTarget = null; tell(mc,reason);
+        release(mc); running = false; miningTarget = null; explorationGoal=null; resetRoute(); tell(mc,reason);
     }
     void handle(Minecraft mc,String raw) {
         String[] parts = raw.split("\\s+",2);
@@ -132,7 +141,7 @@ public final class K2Client implements ClientModInitializer {
         }
     }
     private void begin(Minecraft mc) {
-        release(mc); resetRoute(); radius=config.radius;scanBudget=config.budget; origin=mc.player.blockPosition(); nearest=miningTarget=null; best=Long.MAX_VALUE;
+        release(mc); resetRoute(); explorationGoal=null; radius=config.radius;scanBudget=config.budget; origin=mc.player.blockPosition(); nearest=miningTarget=null; best=Long.MAX_VALUE;
         minY=mc.level.getMinY(); maxY=minY+mc.level.getHeight()-1;
         x=origin.getX()-radius; z=origin.getZ()-radius; y=minY;
     }
@@ -163,6 +172,11 @@ public final class K2Client implements ClientModInitializer {
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
         if(navigating){if(mc.player.blockPosition().equals(destination)){stop(mc);tell(mc,"Arrived.");}else followRoute(mc,destination,false);return;}
         if(config.inventory&&mine&&mc.player.getInventory().getFreeSlot()<0){pause(mc,"Inventory full.");return;}
+        if(explorationGoal!=null){
+            if(mc.player.blockPosition().equals(explorationGoal)){visitedFrontiers.add(explorationGoal);begin(mc);}
+            else followRoute(mc,explorationGoal,false);
+            return;
+        }
         if(miningTarget!=null) { mineTick(mc); return; }
         if(origin==null) begin(mc);
         for(int i=0;i<scanBudget;i++) {
@@ -177,7 +191,8 @@ public final class K2Client implements ClientModInitializer {
                     tell(mc,"Found "+nearest.getX()+", "+nearest.getY()+", "+nearest.getZ());
                     if(mine) { miningTarget=nearest; approachTicks=miningTicks=0; }
                     else running=false;
-                } else if(autoRtp) { tell(mc,"No matches; requesting local RTP."); teleport(mc); }
+                 } else if(autoRtp&&attempts<10) { tell(mc,"No matches; requesting local RTP."); teleport(mc); }
+                else if(config.explore&&mine) startExploration(mc);
                 else pause(mc,"No matches in loaded search area.");
                 return;
             }
@@ -199,6 +214,7 @@ public final class K2Client implements ClientModInitializer {
             if(walking){mc.options.keyUp.setDown(false);walking=false;}
             if(jumping){mc.options.keyJump.setDown(false);jumping=false;}
             if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
+            if(obstruction!=null){if(breaking)mc.gameMode.stopDestroyBlock();breaking=false;obstruction=null;obstructionTicks=0;}
             if(!breaking&&!selectTool(mc,pos)){pause(mc,"No suitable tool above durability threshold.");return;}
             aim(mc,center);
             Direction side=hit.getDirection();
@@ -207,49 +223,163 @@ public final class K2Client implements ClientModInitializer {
             if(++miningTicks>1200) pause(mc,"Mining timed out; check your tool.");
             return;
         }
-        if(breaking) { mc.gameMode.stopDestroyBlock(); breaking=false; }
+        if(breaking&&obstruction==null) { mc.gameMode.stopDestroyBlock(); breaking=false; }
         followRoute(mc,pos,true);
     }
-    private void resetRoute(){route.clear();previousStep=null;stuckTicks=replans=0;}
+    private void resetRoute(){route.clear();previousStep=null;stuckTicks=replans=0;obstruction=null;obstructionTicks=placementAttempts=nextPlacement=0;}
     private boolean clear(Minecraft mc,BlockPos p){
         return mc.level.hasChunkAt(p)&&mc.level.getBlockState(p).isAir()&&mc.level.getFluidState(p).isEmpty();
     }
-    private boolean stand(Minecraft mc,BlockPos p){
-        if(p.getY()<=mc.level.getMinY()||p.getY()+1>=mc.level.getMinY()+mc.level.getHeight())return false;
-        return clear(mc,p)&&clear(mc,p.above())&&mc.level.getBlockState(p.below()).isCollisionShapeFullBlock(mc.level,p.below())&&mc.level.getFluidState(p.below()).isEmpty()
-        &&!Set.of("minecraft:magma_block","minecraft:cactus","minecraft:campfire","minecraft:soul_campfire").contains(BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(p.below()).getBlock()).toString());
+    private String blockName(BlockState state){String id=BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();return id.startsWith("minecraft:")?id.substring(10):id;}
+    private boolean inside(Minecraft mc,BlockPos p){return p.getY()>mc.level.getMinY()&&p.getY()+2<mc.level.getMinY()+mc.level.getHeight()&&mc.level.hasChunkAt(p);}
+    private boolean dryNeighbors(Minecraft mc,BlockPos p){
+        for(Direction d:Direction.values()){BlockPos n=p.relative(d);if(!mc.level.hasChunkAt(n)||!mc.level.getFluidState(n).isEmpty())return false;}
+        return true;
     }
+    private boolean floor(Minecraft mc,BlockPos p){
+        if(!inside(mc,p))return false;
+        var state=mc.level.getBlockState(p);
+        return state.isCollisionShapeFullBlock(mc.level,p)&&mc.level.getFluidState(p).isEmpty()&&!Set.of("magma_block","cactus","campfire","soul_campfire","powder_snow").contains(blockName(state));
+    }
+    private boolean diggable(Minecraft mc,BlockPos p){
+        if(!config.tunnel||!inside(mc,p)||!dryNeighbors(mc,p))return false;
+        var state=mc.level.getBlockState(p);
+        if(wanted.contains(state.getBlock())||!DIGGABLE.contains(blockName(state))||state.getDestroySpeed(mc.level,p)<0||!mc.level.getFluidState(p).isEmpty())return false;
+        for(int i=1;i<=3;i++)if(Set.of("sand","red_sand","gravel","anvil","chipped_anvil","damaged_anvil","suspicious_sand","suspicious_gravel").contains(blockName(mc.level.getBlockState(p.above(i)))))return false;
+        return toolSlot(mc,p)>=0;
+    }
+    private boolean passable(Minecraft mc,BlockPos p){return clear(mc,p)||diggable(mc,p);}
+    private int bridgeSlot(Minecraft mc){
+        var inv=mc.player.getInventory();
+        for(int i=0;i<9;i++){var item=inv.getItem(i);if(!item.isEmpty()&&item.getItem() instanceof BlockItem block&&BRIDGE_BLOCKS.contains(blockName(block.getBlock().defaultBlockState())))return i;}
+        return -1;
+    }
+    private boolean bridgeable(Minecraft mc,BlockPos p){return config.bridge&&inside(mc,p)&&clear(mc,p)&&dryNeighbors(mc,p)&&bridgeSlot(mc)>=0;}
+    private boolean stand(Minecraft mc,BlockPos p){return inside(mc,p)&&clear(mc,p)&&clear(mc,p.above())&&floor(mc,p.below());}
+    private boolean plannedStand(Minecraft mc,BlockPos p){return inside(mc,p)&&passable(mc,p)&&passable(mc,p.above())&&(floor(mc,p.below())||bridgeable(mc,p.below()));}
     private boolean reachable(Minecraft mc,BlockPos feet,BlockPos goal){
         Vec3 eye=Vec3.atBottomCenterOf(feet).add(0,1.62,0), center=Vec3.atCenterOf(goal);
         if(eye.distanceTo(center)>3.8)return false;
         var hit=mc.level.clip(new ClipContext(eye,center,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
         return hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(goal);
     }
+    private boolean miningGoal(Minecraft mc,BlockPos p,BlockPos goal){
+        if(stand(mc,p)&&reachable(mc,p,goal))return true;
+        int horizontal=Math.abs(p.getX()-goal.getX())+Math.abs(p.getZ()-goal.getZ());
+        int vertical=goal.getY()-p.getY();
+        return config.tunnel&&horizontal==1&&(vertical==0||vertical==1)&&plannedStand(mc,p);
+    }
+    private List<BlockPos> neighbors(Minecraft mc,BlockPos p){
+        List<BlockPos> next=new ArrayList<>();
+        for(Direction d:Direction.Plane.HORIZONTAL){
+            BlockPos n=p.relative(d);
+            if(plannedStand(mc,n))next.add(n);
+            if(config.jump&&clear(mc,p.above(2))&&plannedStand(mc,n.above())&&floor(mc,n))next.add(n.above());
+            // A stair-down edge requires overhead clearance in the new column; never break the floor under the player.
+            if(plannedStand(mc,n.below())&&passable(mc,n.above())&&floor(mc,n.below(2)))next.add(n.below());
+        }
+        return next;
+    }
+    private int moveCost(Minecraft mc,BlockPos from,BlockPos to){
+        int cost=10+4*Math.abs(from.getY()-to.getY());
+        if(!clear(mc,to))cost+=45;
+        if(!clear(mc,to.above()))cost+=45;
+        if(to.getY()<from.getY()&&!clear(mc,to.above(2)))cost+=45;
+        if(!floor(mc,to.below()))cost+=30;
+        return cost;
+    }
+    private List<BlockPos> plan(Minecraft mc,BlockPos start,BlockPos goal,boolean mining){
+        return RoutePlanner.searchWeighted(start,p->mining?miningGoal(mc,p,goal):p.equals(goal),
+            p->10*Math.max(0,p.distManhattan(goal)-(mining?7:0)),
+            p->neighbors(mc,p),(p,n)->moveCost(mc,p,n),config.nodes);
+    }
+    private void startExploration(Minecraft mc){
+        if(explorationCount>=24){pause(mc,"Exploration limit reached (24 areas).");return;}
+        BlockPos feet=mc.player.blockPosition();
+        // Survey unvisited loaded frontiers; walking there loads new terrain, then a fresh scan starts.
+        int distance=Math.max(12,Math.min(radius,32));
+        for(int i=0;i<8;i++){
+            int index=(explorationCount+i)%8;
+            int dx=new int[]{1,1,0,-1,-1,-1,0,1}[index],dz=new int[]{0,1,1,1,0,-1,-1,-1}[index];
+            for(int range=distance;range>=8;range-=8){
+                BlockPos column=feet.offset(dx*range,0,dz*range);
+                for(int height:new int[]{0,1,-1,2,-2,3,-3,4,-4}){
+                    BlockPos candidate=column.offset(0,height,0);
+                    if(!plannedStand(mc,candidate)||visitedFrontiers.stream().anyMatch(p->p.distManhattan(candidate)<12))continue;
+                    List<BlockPos> candidatePath=plan(mc,feet,candidate,false);
+                    if(candidatePath.isEmpty())continue;
+                    resetRoute();route.addAll(candidatePath);explorationGoal=candidate;explorationCount++;
+                    visitedFrontiers.add(feet);tell(mc,"Exploring "+candidate.toShortString());return;
+                }
+            }
+        }
+        pause(mc,"No reachable unexplored frontier.");
+    }
+    private void stopMovement(Minecraft mc){
+        if(walking){mc.options.keyUp.setDown(false);walking=false;}
+        if(jumping){mc.options.keyJump.setDown(false);jumping=false;}
+        if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
+    }
+    private boolean clearObstruction(Minecraft mc,BlockPos p){
+        if(clear(mc,p))return true;
+        stopMovement(mc);
+        if(!diggable(mc,p)){pause(mc,"Tunnel blocked by protected terrain, fluid or missing tool.");return false;}
+        Vec3 center=Vec3.atCenterOf(p),eyes=mc.player.getEyePosition();
+        var hit=mc.level.clip(new ClipContext(eyes,center,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
+        if(eyes.distanceTo(center)>4||hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(p)){
+            pause(mc,"Tunnel face is not reachable.");return false;
+        }
+        if(!p.equals(obstruction)||!breaking){
+            if(breaking)mc.gameMode.stopDestroyBlock();
+            if(!selectTool(mc,p)){pause(mc,"No suitable tunnel tool.");return false;}
+            obstruction=p;obstructionTicks=0;aim(mc,center);mc.gameMode.startDestroyBlock(p,hit.getDirection());breaking=true;
+        }else{aim(mc,center);mc.gameMode.continueDestroyBlock(p,hit.getDirection());}
+        if(++obstructionTicks>1200)pause(mc,"Tunnel mining timed out.");
+        return false;
+    }
+    private boolean placeBridge(Minecraft mc,BlockPos feet,BlockPos step){
+        stopMovement(mc);BlockPos target=step.below(),anchor=feet.below();
+        if(!mc.player.onGround()||step.getY()!=feet.getY()||!floor(mc,anchor)||!bridgeable(mc,target)){pause(mc,"No safe bridge support.");return false;}
+        Direction face=null;
+        for(Direction d:Direction.Plane.HORIZONTAL)if(anchor.relative(d).equals(target)){face=d;break;}
+        if(face==null){pause(mc,"Bridge requires an adjacent support block.");return false;}
+        if(ticks<nextPlacement)return false;
+        int slot=bridgeSlot(mc);
+        if(slot<0||++placementAttempts>8){pause(mc,"Bridge placement failed or no building blocks.");return false;}
+        Vec3 point=Vec3.atCenterOf(anchor).add(face.getStepX()*0.5,0,face.getStepZ()*0.5);
+        if(mc.player.getEyePosition().distanceTo(point)>4){pause(mc,"Bridge anchor out of reach.");return false;}
+        // Use ordinary block interaction; never move until the world confirms the new floor.
+        mc.player.getInventory().setSelectedSlot(slot);aim(mc,point);
+        mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,new BlockHitResult(point,face,anchor,false));
+        nextPlacement=ticks+8;return false;
+    }
     private void followRoute(Minecraft mc,BlockPos goal,boolean mining){
+        if(mc.gameMode==null){pause(mc,"No game mode.");return;}
         BlockPos feet=mc.player.blockPosition();
         if(previousStep!=null&&previousStep.equals(feet))stuckTicks++;else{stuckTicks=0;previousStep=feet;}
-        if(stuckTicks>55){release(mc);route.clear();stuckTicks=0;if(++replans>4){pause(mc,"Route blocked after retries.");return;}}
+        if(stuckTicks>100&&obstruction==null&&placementAttempts==0){release(mc);route.clear();stuckTicks=0;if(++replans>4){pause(mc,"Route blocked after retries.");return;}}
         while(!route.isEmpty()&&route.peekFirst().equals(feet))route.removeFirst();
-        if(!route.isEmpty()&&!stand(mc,route.peekFirst())){release(mc);route.clear();}
+        if(!route.isEmpty()&&!plannedStand(mc,route.peekFirst())){release(mc);route.clear();obstruction=null;}
         if(route.isEmpty()){
-            var result=RoutePlanner.search(feet, p->mining?reachable(mc,p,goal):p.equals(goal),
-                p->Math.max(0,p.distManhattan(goal)-(mining?3:0)),
-                p->{List<BlockPos> next=new ArrayList<>();for(Direction d:Direction.Plane.HORIZONTAL){
-                    BlockPos n=p.relative(d);if(stand(mc,n))next.add(n);
-                    if(config.jump&&stand(mc,n.above())&&clear(mc,p.above(2)))next.add(n.above());
-                    if(stand(mc,n.below())&&clear(mc,n.above()))next.add(n.below());
-                }return next;},config.nodes);
-            route.addAll(result);
+            route.addAll(plan(mc,feet,goal,mining));
             if(route.isEmpty()){pause(mc,"No safe loaded route; move closer or choose another target.");return;}
         }
         BlockPos step=route.peekFirst();
+        if(Math.abs(step.getX()-feet.getX())+Math.abs(step.getZ()-feet.getZ())!=1||Math.abs(step.getY()-feet.getY())>1){
+            stopMovement(mc);route.clear();return;
+        }
+        if(step.getY()<feet.getY()&&!clearObstruction(mc,step.above(2)))return;
+        if(!clearObstruction(mc,step.above())||!clearObstruction(mc,step))return;
+        if(obstruction!=null){if(breaking)mc.gameMode.stopDestroyBlock();breaking=false;obstruction=null;obstructionTicks=0;stuckTicks=0;}
+        if(!floor(mc,step.below())){placeBridge(mc,feet,step);return;}
+        placementAttempts=0;
         if(!mc.player.onGround()&&step.getY()<feet.getY()-1){release(mc);return;}
         aim(mc,Vec3.atBottomCenterOf(step).add(0,1.62,0));
         mc.options.keyUp.setDown(true);walking=true;
         jumping=config.jump&&step.getY()>feet.getY()&&mc.player.onGround();mc.options.keyJump.setDown(jumping);
-        sprinting=config.sprint&&step.getY()==feet.getY();mc.options.keySprint.setDown(sprinting);
+        sprinting=config.sprint&&step.getY()==feet.getY()&&!config.tunnel&&!config.bridge;mc.options.keySprint.setDown(sprinting);
     }
-    private boolean selectTool(Minecraft mc,BlockPos pos){
+    private int toolSlot(Minecraft mc,BlockPos pos){
         var inventory=mc.player.getInventory();var state=mc.level.getBlockState(pos);
         int chosen=-1;float best=-1;
         for(int i=0;i<9;i++){
@@ -260,7 +390,9 @@ public final class K2Client implements ClientModInitializer {
             float speed=stack.getDestroySpeed(state);
             if(speed>best){best=speed;chosen=i;}
         }
-        if(chosen<0)return false;inventory.setSelectedSlot(chosen);return true;
+        return chosen;
+    }
+    private boolean selectTool(Minecraft mc,BlockPos pos){int slot=toolSlot(mc,pos);if(slot<0)return false;mc.player.getInventory().setSelectedSlot(slot);return true;
     }
     private boolean eat(Minecraft mc){
         if(mc.player.getFoodData().getFoodLevel()>=20)return false;
@@ -280,6 +412,6 @@ public final class K2Client implements ClientModInitializer {
         release(mc);
         if(++attempts>10||mc.player.connection==null) { pause(mc,"Retry limit or no connection."); recovering=false; return; }
         mc.player.connection.sendCommand(SearchRules.rtp(targets.keySet().iterator().next()));
-        nextAction=ticks+COOLDOWN; origin=miningTarget=null;
+        nextAction=ticks+COOLDOWN; origin=miningTarget=null;explorationGoal=null;resetRoute();
     }
 }

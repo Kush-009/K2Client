@@ -31,8 +31,10 @@ final class ClientMenu extends Screen {
             input=box(main,top+47,panelW,"","Coordinates: x y z");
             button(main,top+72,panelW,"Navigate",()->run("goto "+input.getValue()));
             toggle(main,top+98,panelW,"Jump",()->client.config.jump,v->client.config.jump=v);
-            toggle(main,top+122,panelW,"Sprint",()->client.config.sprint,v->client.config.sprint=v);
-            button(main,top+146,panelW,"Stop",()->run("stop"));
+            toggle(main,top+120,panelW/2-3,"Sprint",()->client.config.sprint,v->client.config.sprint=v);
+            toggle(main+panelW/2+3,top+120,panelW/2-3,"Tunnel",()->client.config.tunnel,v->client.config.tunnel=v);
+            toggle(main,top+142,panelW/2-3,"Bridge",()->client.config.bridge,v->client.config.bridge=v);
+            toggle(main+panelW/2+3,top+142,panelW/2-3,"Explore",()->client.config.explore,v->client.config.explore=v);
         }else if(tab==2){
             toggle(main,top+42,panelW,"Auto RTP",()->client.config.rtp,v->client.config.rtp=v);
             toggle(main,top+66,panelW,"Auto eat",()->client.config.eat,v->client.config.eat=v);

@@ -32,3 +32,6 @@ tasks.register('routePlannerTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn routePlannerTest
+
+// Custom test entrypoints above are exercised by check; no JUnit tests are declared.
+tasks.named('test', Test) { failOnNoDiscoveredTests = false }

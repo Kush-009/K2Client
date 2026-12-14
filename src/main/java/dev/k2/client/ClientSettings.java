@@ -6,7 +6,7 @@ import java.nio.file.*;
 final class ClientSettings {
     private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
     private static final Path PATH=FabricLoader.getInstance().getConfigDir().resolve("k2client.json");
-    boolean rtp=false,jump=true,sprint=false,tools=true,eat=true,inventory=true,hud=true;
+    boolean rtp=false,jump=true,sprint=false,tools=true,eat=true,inventory=true,hud=true,tunnel=true,bridge=true,explore=true;
     int radius=32,budget=4096,nodes=4000,durability=12;
     String heal="";
     static ClientSettings load(){try{if(Files.exists(PATH)){ClientSettings c=GSON.fromJson(Files.readString(PATH),ClientSettings.class);if(c!=null){c.normalize();return c;}}}catch(Exception e){System.err.println("[K2] Settings: "+e);}return new ClientSettings();}

@@ -8,6 +8,8 @@ class RoutePlannerTest {
   assert path.size()==4:path;
   assert path.getLast().equals(end);
   assert RoutePlanner.search(start,end::equals,p->0,p->List.of(),10).isEmpty();
-  System.out.println("Route planner tests passed");
+  var weighted=RoutePlanner.searchWeighted("start","end"::equals,p->0,p->switch(p){case "start"->List.of("tunnel","walk1");case "tunnel","walk2"->List.of("end");case "walk1"->List.of("walk2");default->List.of();},(a,b)->b.equals("tunnel")?50:1,100);
+  assert weighted.equals(List.of("walk1","walk2","end")):weighted;
+  System.out.println("Route planner tests passed (including weighted tunnel cost)");
  }
 }
