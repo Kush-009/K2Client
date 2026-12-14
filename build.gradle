@@ -24,3 +24,11 @@ tasks.register('searchRulesTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn searchRulesTest
+
+tasks.register('routePlannerTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.RoutePlannerTest'
+    enableAssertions = true
+}
+check.dependsOn routePlannerTest

@@ -1,0 +1,75 @@
+package dev.k2.client;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import java.util.function.*;
+final class ClientMenu extends Screen {
+    private final K2Client client;
+    private int tab=0,left,top,w,h,main;
+    private EditBox input,quantity;
+    private String draft,amount="";
+    private final String[] tabs={"Miner","Navigation","Recovery","Settings"};
+    ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
+    @Override protected void init(){
+        w=Math.min(420,width-12);h=Math.min(228,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
+        input=null;quantity=null;
+        int panelW=w-112;
+        for(int i=0;i<tabs.length;i++){final int n=i;button(left+8,top+35+i*24,82,(tab==i?"> ":"")+tabs[i],()->{capture();tab=n;rebuildWidgets();});}
+        button(left+8,top+h-26,82,"Close",this::onClose);
+        if(tab==0){
+            input=box(main,top+47,panelW,draft,"Block IDs");
+            quantity=box(main,top+82,panelW,amount,"Quantity (optional)");
+            button(main,top+108,panelW/2-3,"Find",()->run("find "+input.getValue()));
+            button(main+panelW/2+3,top+108,panelW/2-3,"Mine",()->run("mine "+input.getValue()+(quantity.getValue().isBlank()?"":" "+quantity.getValue())));
+            button(main,top+134,panelW/3-3,"Pause",()->run("pause"));
+            button(main+panelW/3,top+134,panelW/3-3,"Resume",()->run("resume"));
+            button(main+2*panelW/3,top+134,panelW/3,"Stop",()->run("stop"));
+        }else if(tab==1){
+            input=box(main,top+47,panelW,"","Coordinates: x y z");
+            button(main,top+72,panelW,"Navigate",()->run("goto "+input.getValue()));
+            toggle(main,top+98,panelW,"Jump",()->client.config.jump,v->client.config.jump=v);
+            toggle(main,top+122,panelW,"Sprint",()->client.config.sprint,v->client.config.sprint=v);
+            button(main,top+146,panelW,"Stop",()->run("stop"));
+        }else if(tab==2){
+            toggle(main,top+42,panelW,"Auto RTP",()->client.config.rtp,v->client.config.rtp=v);
+            toggle(main,top+66,panelW,"Auto eat",()->client.config.eat,v->client.config.eat=v);
+            input=box(main,top+104,panelW,client.config.heal,"Recovery command");
+            button(main,top+129,panelW,"Save recovery command",()->{client.config.heal=input.getValue().replaceFirst("^/","");client.refreshSettings();});
+        }else{
+            toggle(main,top+35,panelW,"Auto tool",()->client.config.tools,v->client.config.tools=v);
+            toggle(main,top+58,panelW,"Inventory protection",()->client.config.inventory,v->client.config.inventory=v);
+            toggle(main,top+81,panelW,"Route HUD",()->client.config.hud,v->client.config.hud=v);
+            button(main,top+104,panelW,"Search radius: "+client.config.radius,()->{client.config.radius=client.config.radius>=64?16:client.config.radius+16;client.refreshSettings();rebuildWidgets();});
+            button(main,top+127,panelW,"Scan budget: "+client.config.budget,()->{client.config.budget=client.config.budget>=8192?1024:client.config.budget*2;client.refreshSettings();rebuildWidgets();});
+            button(main,top+150,panelW,"Durability reserve: "+client.config.durability,()->{client.config.durability=client.config.durability>=32?4:client.config.durability+4;client.refreshSettings();rebuildWidgets();});
+        }
+    }
+    private void capture(){if(tab==0&&input!=null){draft=input.getValue();amount=quantity.getValue();}}
+    private EditBox box(int x,int y,int width,String value,String hint){EditBox b=new EditBox(font,x,y,width,19,Component.literal(hint));b.setMaxLength(180);b.setValue(value);addRenderableWidget(b);return b;}
+    private void button(int x,int y,int width,String name,Runnable action){addRenderableWidget(Button.builder(Component.literal(name),b->action.run()).bounds(x,y,width,19).build());}
+    private void toggle(int x,int y,int width,String name,BooleanSupplier get,Consumer<Boolean> set){button(x,y,width,name+"  /  "+(get.getAsBoolean()?"ON":"OFF"),()->{set.accept(!get.getAsBoolean());client.refreshSettings();rebuildWidgets();});}
+    private void run(String cmd){capture();client.handle(Minecraft.getInstance(),cmd);}
+    @Override public boolean isPauseScreen(){return false;}
+    @Override public void extractRenderState(GuiGraphicsExtractor g){
+        g.fill(0,0,width,height,0x85000000);
+        g.fill(left,top,left+w,top+h,0xFF202228);
+        g.fill(left,top,left+94,top+h,0xFF17191D);
+        g.fill(left+94,top,left+95,top+h,0xFF353842);
+        g.fill(left,top,left+w,top+2,0xFF819DBF);
+        g.text(font,"K2 CLIENT",left+10,top+13,0xFFF2F2F3,false);
+        g.text(font,tabs[tab],main,top+13,0xFFF2F2F3,false);
+        g.text(font,client.isAllowed()?"Local world":"Automation unavailable",main,top+25,0xFF9CA5B1,false);
+        if(tab==0){g.text(font,"Block registry IDs",main,top+36,0xFFB9BDC6,false);g.text(font,"Mining limit (blank = unlimited)",main,top+71,0xFFB9BDC6,false);}
+        if(tab==1)g.text(font,"Destination  /  X Y Z",main,top+36,0xFFB9BDC6,false);
+        if(tab==2)g.text(font,"Local server heal command",main,top+93,0xFFB9BDC6,false);
+        g.fill(main,top+h-42,left+w-8,top+h-41,0xFF363942);
+        g.text(font,client.status(),main,top+h-35,0xFFE3E5E9,false);
+        String detail=client.detail();
+        while(detail.length()>0&&font.width(detail)>w-110)detail=detail.substring(0,detail.length()-1);
+        g.text(font,detail,main,top+h-23,0xFF9CA5B1,false);
+        super.extractRenderState(g);
+    }
+}

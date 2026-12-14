@@ -1,16 +1,12 @@
-# K2Client 0.2.0 — experimental Fabric mod
+# K2Client 0.3.0
+Experimental Fabric 26.4 client for single-player and localhost only.
 
-Minecraft Java 26.4. Automation is limited to integrated single-player worlds and localhost test servers; no public-server support or anti-cheat bypass.
+Press F7 to open the settings screen. Four tabs, local status, editable targets and quantity, navigation, recovery, and saved settings. Default key can be rebound through Minecraft controls. Escape closes the screen; automation releases movement while screens are open.
 
-## Commands
-- `#find hopper,crafter`: scan loaded chunks within 32 blocks horizontally and report nearest match.
-- `#mine quartz`: search and mine visible, reachable matching blocks using the held tool, then repeat. For distant targets, attempt a simple level-ground approach; stops if obstructed or unsafe. This is not full Baritone pathfinding.
-- `#mine hopper,crafter`: multiple targets. `quatz` resolves to nether quartz ore.
-- `#pause`, `#resume`, `#stop`, `#status`, `#help`.
-- `#rtp on/off`: optional local server plugin commands; disabled by default. Ten attempts, 30-second cooldown. First target supplies dimension hint.
-- `#healcmd heal` or `#healcmd off`: optional local server recovery command. Lava, health loss or low health pause mining; recovery requires real healing.
+Commands: #find hopper,crafter; #mine quartz 64; #goto x y z; #pause; #resume; #stop; #status; #rtp on/off; #healcmd heal/off.
 
-Use an appropriate held tool. No auto tool selection, inventory management, full obstacle navigation or guaranteed drop collection yet. No mining through walls. Minecraft API integration is unverified until CI and in-game tests pass.
+New: bounded A* on loaded full-block ground, one-block ascents and descents, jump/sprint controls, stuck replanning, hotbar tool choice and durability reserve, hotbar food recovery, inventory-full stop, mining count, compact route HUD, scan radius/budget controls. RTP and heal require a compatible local plugin. The HUD draws a small top-down path, not an in-world overlay. Mining count is target disappearance, not verified item collection.
 
-## Build
-Java 25 and Gradle 9.8.0: `gradle build`. GitHub Actions runs tests and uploads the built JAR if successful. No Gradle wrapper included. Install Fabric API with the mod.
+Limitations: no tunneling, bridging, swimming, ladder navigation, far/unloaded route generation, farming, player following, schematics, saved waypoints, or automatic chunk exploration. Those are not implemented. UI uses custom panels with vanilla interactive widgets, not Feather assets. Compile and in-world tests required. No anti-cheat bypass or public-server automation.
+
+Build: Java 25, Gradle 9.8.0, gradle build. CI uploads JAR if successful.
