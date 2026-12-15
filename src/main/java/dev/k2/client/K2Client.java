@@ -120,7 +120,7 @@ public final class K2Client implements ClientModInitializer {
         observedBreak=null;observedBlock=null;observedTarget=false;breakSequence=-1;
         if(target&&done.equals(miningTarget)){completeMiningTarget(mc,done,true);}
         else if(!target){obstruction=null;obstructionTicks=0;stuckTicks=0;}
-        return true;
+        return !running;
     }
     private boolean observeActiveBreak(Minecraft mc){
         if(!breaking||activeBreak==null)return false;
@@ -260,7 +260,7 @@ public final class K2Client implements ClientModInitializer {
         if(packing!=null){packing.cancel(mc);packing=null;}resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
         PickupGuard.clear();jobEpoch++;if(inventoryJob!=null)inventoryJob.cancel();inventoryJob=null;inventoryPending=false;
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
-        route.clear(); navigating=false; destination=null; mined=limit=0;
+        route.clear();blockedWalkNodes.clear();surfaceCenter=null;walkNode=null; navigating=false; destination=null; mined=limit=0;
         explorationGoal=null;visitedFrontiers.clear();explorationCount=0;obstruction=null;
         origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;patch.clear();skipped.clear();blocksSincePickup=0;bulkMining=false;patchReady=false;pickupEntityPos=null;previousHealth = -1; attempts = 0; nextAction = 0;
     }
@@ -406,7 +406,7 @@ public final class K2Client implements ClientModInitializer {
         }
         planMining(mc);
         if(observedBreak!=null&&waitingForBreak(mc))return;
-        if(observeActiveBreak(mc))return;
+        if(observeActiveBreak(mc)){if(!running||observedBreak==null||waitingForBreak(mc))return;}
         if(mine&&!navigating){if(updateInventory(mc))return;
             if(limit>0&&collected>=limit){finish(mc);return;}
         }
@@ -585,7 +585,8 @@ public final class K2Client implements ClientModInitializer {
         mc.options.keyUp.setDown(true);walking=true;
         jumping=config.jump&&step.getY()>mc.player.blockPosition().getY()&&mc.player.onGround();
         mc.options.keyJump.setDown(jumping);
-        if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
+        sprinting=config.sprint&&!surfaceMining()&&pickupUntil==0&&step.getY()==mc.player.blockPosition().getY()&&!config.tunnel&&!config.bridge;
+        mc.options.keySprint.setDown(sprinting);
         return true;
     }
     private void aim(Minecraft mc,Vec3 point) {
@@ -716,7 +717,7 @@ public final class K2Client implements ClientModInitializer {
                 BlockPos column=feet.offset(dx*range,0,dz*range);
                 for(int height:new int[]{0,1,-1,2,-2,3,-3,4,-4}){
                     BlockPos candidate=column.offset(0,height,0);
-                    if(!plannedStand(mc,candidate)||visitedFrontiers.stream().anyMatch(p->p.distManhattan(candidate)<12))continue;
+                    if(!(surfaceMining()?stand(mc,candidate):plannedStand(mc,candidate))||visitedFrontiers.stream().anyMatch(p->p.distManhattan(candidate)<12))continue;
                     List<BlockPos> candidatePath=plan(mc,feet,candidate,false);
                     if(candidatePath.isEmpty())continue;
                     resetRoute();route.addAll(candidatePath);explorationGoal=candidate;explorationCount++;
