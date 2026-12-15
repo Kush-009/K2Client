@@ -1,4 +1,4 @@
-# K2Client 0.6.3
+# K2Client 0.6.4
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -26,3 +26,6 @@ The scanner now visits loaded 16-block sections in order of minimum distance to 
 
 ## Bulk patch mining
 For sand, gravel, dirt and supported bulk materials, map nearby loaded sections in a 64-block horizontal radius, cache up to 4096 matching positions, prioritize visible reachable faces, update nearby positions after a break, and collect scattered drops after batches of up to eight blocks. The cache persists between collection passes. Unreachable targets are skipped during the current scan. Sand/gravel columns are mined from the top when possible and the player's immediate support is avoided. No new server-side setup. Runtime testing remains required.
+
+## Mining pace
+F7 > Miner > Mining delay: 10–60 ticks, default 20 (one second at 20 TPS). After a locally observed break, pause movement and wait before mining or tunneling again. If the block returns during that interval or the game refuses to start mining, pause the task rather than retrying or attempting to bypass server rules. Falling blocks can also trigger a conservative pause. This is not an authoritative server acknowledgment. Use automation only with server permission; if manual mining is denied, check claim protection, game mode and operator rules. Bulk cache remains enabled.
