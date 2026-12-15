@@ -23,7 +23,7 @@ final class ShulkerPacking {
     private final int baseline,limit,capacity;
     private final List<ItemStack> boxes=new ArrayList<>();
     private Phase phase=Phase.IDLE;
-    private int index=-1,source=-1,selected=-1,stepAt,deadline,sequence=-1,initialSequence,priorCount,expectedCount;
+    private int index=-1,source=-1,selected=-1,stepAt,deadline,sequence=-1,initialSequence,expectedCount,matchingBeforePickup;
     private ItemStack original=ItemStack.EMPTY;
     private BlockPos site;
     private Block boxBlock;
@@ -49,6 +49,12 @@ final class ShulkerPacking {
         }return n;
     }
     int packed(){int n=0;for(var s:boxes)n+=Math.max(0,contents(s));return n;}
+    boolean boxesPresent(Minecraft mc){
+        boolean[] used=new boolean[36];
+        for(var box:boxes){boolean found=false;for(int i=0;i<36;i++)if(!used[i]&&ItemStack.matches(mc.player.getInventory().getItem(i),box)){used[i]=true;found=true;break;}if(!found)return false;}
+        return true;
+    }
+    private int matchingBoxes(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(boxes.get(index).getItem())&&contents(s)==expectedCount)n++;}return n;}
     private int loose(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(item))n+=s.getCount();}return n;}
     private int fresh(Minecraft mc){return Math.max(0,loose(mc)-baseline);}
     private int emptySlots(Minecraft mc){int n=0;for(int i=0;i<36;i++)if(mc.player.getInventory().getItem(i).isEmpty())n++;return n;}
@@ -121,6 +127,7 @@ final class ShulkerPacking {
         if(phase==Phase.IDLE){
             if(!inventoryReady(mc))return fail(mc,"Close the current container before packing.");
             if(!needsPacking(mc))return true;
+            if(!boxesPresent(mc))return fail(mc,"Reserved shulker missing or changed.");
             world=mc.level;index=-1;
             for(int i=0;i<boxes.size();i++)if(contents(boxes.get(i))<capacity){index=i;break;}
             if(index<0)return fail(mc,"No remaining shulker capacity.");
@@ -181,7 +188,7 @@ final class ShulkerPacking {
                     if(n==contents(boxes.get(index)))return fail(mc,"No complete newly mined stack can be transferred; check pre-existing items.");
                     mc.player.closeContainer();next(Phase.CLOSED,ticks,8);return true;
                 }
-                priorCount=n;int moved=menu.getSlot(slot).getItem().getCount();expectedCount=n+moved;
+                int moved=menu.getSlot(slot).getItem().getCount();expectedCount=n+moved;
                 mc.gameMode.handleContainerInput(menu.containerId,slot,0,ContainerInput.QUICK_MOVE,mc.player);
                 next(Phase.CHECK_MOVE,ticks,10);
             }
@@ -192,7 +199,7 @@ final class ShulkerPacking {
             }
             case CLOSED -> {
                 if(!inventoryReady(mc)||mc.level.getBlockState(site).getBlock()!=boxBlock)return fail(mc,"Cannot retrieve placed shulker.");
-                initialSequence=sequence(mc);sequence=-1;
+                matchingBeforePickup=matchingBoxes(mc);initialSequence=sequence(mc);sequence=-1;
                 aim(mc,Vec3.atCenterOf(site));next(Phase.BREAK,ticks,0);deadline=ticks+400;
             }
             case BREAK -> {
@@ -210,7 +217,7 @@ final class ShulkerPacking {
             case PICKUP -> {
                 if(!inventoryReady(mc))return fail(mc,"Inventory unavailable during box pickup.");
                 // A returned box must contain exactly the items transferred.
-                for(int i=0;i<36;i++){
+                if(matchingBoxes(mc)>matchingBeforePickup)for(int i=0;i<36;i++){
                     var stack=inv.getItem(i);
                     if(stack.is(boxes.get(index).getItem())&&contents(stack)==expectedCount){
                         boxes.set(index,stack.copy());release(mc);phase=Phase.IDLE;site=null;return true;
@@ -218,7 +225,7 @@ final class ShulkerPacking {
                 }
                 if(!air(mc,site)||!air(mc,site.above())||!floor(mc,site.below()))return fail(mc,"Pickup site no longer safe.");
                 Vec3 goal=Vec3.atBottomCenterOf(site);
-                if(mc.player.position().distanceTo(goal)>.65){
+                if(Vec3.atBottomCenterOf(mc.player.blockPosition()).distanceTo(goal)>.65){
                     aim(mc,goal.add(0,1.62,0));mc.options.keyUp.setDown(true);walk=true;
                 }else release(mc);
             }
