@@ -43,3 +43,11 @@ tasks.register('miningQuantityTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn miningQuantityTest
+
+tasks.register('aiBudgetTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.AiBudgetTest'
+    enableAssertions = true
+}
+check.dependsOn aiBudgetTest
