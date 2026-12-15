@@ -13,6 +13,7 @@ final class ClientMenu extends Screen {
     private int tab=0,left,top,w,h,main;
     private EditBox input,quantity,homeCommand,apiKey;
     private String keyNotice="";
+    private boolean keyConfigured;
     private int unit=0;
     private final String[] units={"item","stack","shulker"};
     private String draft,amount="";
@@ -76,15 +77,17 @@ final class ClientMenu extends Screen {
                 client.config.aiModel=AiPlanner.MODELS[(i+1)%AiPlanner.MODELS.length];
                 client.refreshSettings();rebuildWidgets();
             });
+            keyConfigured=client.ai.hasKey();
             apiKey=box(main,top+102,panelW,"","Paste API key");
             apiKey.setMaxLength(8192);
             apiKey.setFormatter((value,offset)->FormattedCharSequence.forward("*".repeat(value.length()),Style.EMPTY));
             button(main,top+124,panelW/2-3,"Save key",()->{
                 keyNotice=client.ai.saveKey(apiKey.getValue());
                 if(keyNotice.equals("API key saved locally."))apiKey.setValue("");
+                keyConfigured=client.ai.hasKey();
             });
             button(main+panelW/2+3,top+124,panelW/2-3,"Remove key",()->{
-                keyNotice=client.ai.clearKey();apiKey.setValue("");
+                keyNotice=client.ai.clearKey();apiKey.setValue("");keyConfigured=client.ai.hasKey();
             });
         }
     }
@@ -111,7 +114,7 @@ final class ClientMenu extends Screen {
             g.text(font,"Primary model (click to cycle)",main,top+57,0xFFB9BDC6,false);
             String state=client.aiStatus();
             while(!state.isEmpty()&&font.width(state)>w-112)state=state.substring(0,state.length()-1);
-            g.text(font,client.ai.hasKey()?"API key (configured)":"API key (not configured)",main,top+91,0xFFB9BDC6,false);
+            g.text(font,keyConfigured?"API key (configured)":"API key (not configured)",main,top+91,0xFFB9BDC6,false);
             String notice=keyNotice.isEmpty()?state:keyNotice;
             while(!notice.isEmpty()&&font.width(notice)>w-112)notice=notice.substring(0,notice.length()-1);
             g.text(font,notice,main,top+147,0xFFB9BDC6,false);
