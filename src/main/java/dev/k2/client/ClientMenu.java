@@ -5,11 +5,14 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 import java.util.function.*;
 final class ClientMenu extends Screen {
     private final K2Client client;
     private int tab=0,left,top,w,h,main;
-    private EditBox input,quantity,homeCommand;
+    private EditBox input,quantity,homeCommand,apiKey;
+    private String keyNotice="";
     private int unit=0;
     private final String[] units={"item","stack","shulker"};
     private String draft,amount="";
@@ -17,7 +20,7 @@ final class ClientMenu extends Screen {
     ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
     @Override protected void init(){
         w=Math.min(420,width-12);h=Math.min(228,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
-        input=null;quantity=null;homeCommand=null;
+        input=null;quantity=null;homeCommand=null;apiKey=null;
         int panelW=w-112;
         for(int i=0;i<tabs.length;i++){final int n=i;button(left+8,top+35+i*24,82,(tab==i?"> ":"")+tabs[i],()->{capture();tab=n;rebuildWidgets();});}
         button(left+8,top+h-26,82,"Close",this::onClose);
@@ -73,7 +76,16 @@ final class ClientMenu extends Screen {
                 client.config.aiModel=AiPlanner.MODELS[(i+1)%AiPlanner.MODELS.length];
                 client.refreshSettings();rebuildWidgets();
             });
-            button(main,top+145,panelW,"Show AI status",()->client.handle(Minecraft.getInstance(),"ai status"));
+            apiKey=box(main,top+102,panelW,"","Paste API key");
+            apiKey.setMaxLength(8192);
+            apiKey.setFormatter((value,offset)->FormattedCharSequence.forward("*".repeat(value.length()),Style.EMPTY));
+            button(main,top+124,panelW/2-3,"Save key",()->{
+                keyNotice=client.ai.saveKey(apiKey.getValue());
+                if(keyNotice.equals("API key saved locally."))apiKey.setValue("");
+            });
+            button(main+panelW/2+3,top+124,panelW/2-3,"Remove key",()->{
+                keyNotice=client.ai.clearKey();apiKey.setValue("");
+            });
         }
     }
     private void capture(){if(tab==0&&input!=null){draft=input.getValue();amount=quantity.getValue();}}
@@ -99,10 +111,12 @@ final class ClientMenu extends Screen {
             g.text(font,"Primary model (click to cycle)",main,top+57,0xFFB9BDC6,false);
             String state=client.aiStatus();
             while(!state.isEmpty()&&font.width(state)>w-112)state=state.substring(0,state.length()-1);
-            g.text(font,state,main,top+91,0xFFB9BDC6,false);
-            g.text(font,"Reserved: "+client.ai.reserved()/1000+"k / 100M tokens",main,top+104,0xFFB9BDC6,false);
-            g.text(font,"Max 1 request/min; local fallback",main,top+117,0xFFB9BDC6,false);
-            g.text(font,"Key: config/k2client-ai.key",main,top+130,0xFFB9BDC6,false);
+            g.text(font,client.ai.hasKey()?"API key (configured)":"API key (not configured)",main,top+91,0xFFB9BDC6,false);
+            String notice=keyNotice.isEmpty()?state:keyNotice;
+            while(!notice.isEmpty()&&font.width(notice)>w-112)notice=notice.substring(0,notice.length()-1);
+            g.text(font,notice,main,top+147,0xFFB9BDC6,false);
+            g.text(font,"Reserved: "+client.ai.reserved()/1000+"k / 100M tokens",main,top+160,0xFFB9BDC6,false);
+            g.text(font,"1 request/min | Local fallback",main,top+173,0xFFB9BDC6,false);
         }
         if(tab==4){g.text(font,"Safe home (blank = off)",main,top+35,0xFFB9BDC6,false);g.text(font,"Command / use {home} placeholder",main,top+67,0xFFB9BDC6,false);}
         g.fill(main,top+h-42,left+w-8,top+h-41,0xFF363942);
