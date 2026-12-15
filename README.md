@@ -1,4 +1,4 @@
-# K2Client 0.6.2
+# K2Client 0.6.3
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -23,3 +23,6 @@ No localhost or scoreboard-team check is required. Use on servers where automati
 
 ## Search changes
 The scanner now visits loaded 16-block sections in order of minimum distance to the player, stops early when a nearby reachable match is found, and reports section progress. Starting Find, Mine or Navigate from F7 closes the screen so input is no longer blocked. Search still cannot see blocks that are not transmitted by the server. Test using a visible sand block near the player in a disposable survival world; gameplay verification is pending.
+
+## Bulk patch mining
+For sand, gravel, dirt and supported bulk materials, map nearby loaded sections in a 64-block horizontal radius, cache up to 4096 matching positions, prioritize visible reachable faces, update nearby positions after a break, and collect scattered drops after batches of up to eight blocks. The cache persists between collection passes. Unreachable targets are skipped during the current scan. Sand/gravel columns are mined from the top when possible and the player's immediate support is avoided. No new server-side setup. Runtime testing remains required.
