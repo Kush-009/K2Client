@@ -30,6 +30,7 @@ final class ClientMenu extends Screen {
             button(main,top+134,panelW/3-3,"Pause",()->run("pause"));
             button(main+panelW/3,top+134,panelW/3-3,"Resume",()->run("resume"));
             button(main+2*panelW/3,top+134,panelW/3,"Stop",()->run("stop"));
+            button(main,top+158,panelW,"Mining delay: "+client.config.mineDelay+" ticks",()->{capture();client.config.mineDelay=client.config.mineDelay>=60?10:Math.min(60,client.config.mineDelay+10);client.refreshSettings();rebuildWidgets();});
         }else if(tab==1){
             input=box(main,top+47,panelW,"","Coordinates: x y z");
             button(main,top+72,panelW,"Navigate",()->run("goto "+input.getValue()));
