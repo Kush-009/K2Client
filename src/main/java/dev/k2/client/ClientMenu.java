@@ -13,7 +13,7 @@ final class ClientMenu extends Screen {
     private int unit=0;
     private final String[] units={"item","stack","shulker"};
     private String draft,amount="";
-    private final String[] tabs={"Miner","Navigation","Recovery","Settings","Storage","Tools"};
+    private final String[] tabs={"Miner","Navigation","Recovery","Settings","Storage","Tools","AI"};
     ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
     @Override protected void init(){
         w=Math.min(420,width-12);h=Math.min(228,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
@@ -58,12 +58,22 @@ final class ClientMenu extends Screen {
             toggle(main,top+121,panelW,"Collect dropped items",()->client.config.collect,v->client.config.collect=v);
             toggle(main,top+143,panelW/2-3,"Target only",()->client.config.targetOnly,v->client.config.targetOnly=v);
             toggle(main+panelW/2+3,top+143,panelW/2-3,"Bulk slots",()->client.config.reserveBulk,v->client.config.reserveBulk=v);
-        }else{
+        }else if(tab==5){
             toggle(main,top+35,panelW,"Auto Mending",()->client.config.repair,v->client.config.repair=v);
             toggle(main,top+58,panelW,"Request XP shop",()->client.config.shopBottles,v->client.config.shopBottles=v);
             button(main,top+81,panelW,"Repair target: "+client.config.repairPercent+"%",()->{client.config.repairPercent=client.config.repairPercent>=100?50:client.config.repairPercent+10;client.refreshSettings();rebuildWidgets();});
             input=box(main,top+119,panelW,client.config.shopCommand,"Server shop command");
             button(main,top+142,panelW,"Save shop command",()->{client.config.shopCommand=input.getValue().strip().replaceFirst("^/","");client.refreshSettings();});
+        }else{
+            button(main,top+35,panelW,"AI planner: "+(client.config.aiEnabled?"ON":"OFF"),()->{
+                client.handle(Minecraft.getInstance(),client.config.aiEnabled?"ai off":"ai on");rebuildWidgets();
+            });
+            button(main,top+68,panelW,client.config.aiModel,()->{
+                int i=java.util.Arrays.asList(AiPlanner.MODELS).indexOf(client.config.aiModel);
+                client.config.aiModel=AiPlanner.MODELS[(i+1)%AiPlanner.MODELS.length];
+                client.refreshSettings();rebuildWidgets();
+            });
+            button(main,top+145,panelW,"Show AI status",()->client.handle(Minecraft.getInstance(),"ai status"));
         }
     }
     private void capture(){if(tab==0&&input!=null){draft=input.getValue();amount=quantity.getValue();}}
@@ -85,6 +95,15 @@ final class ClientMenu extends Screen {
         if(tab==1)g.text(font,"Destination  /  X Y Z",main,top+36,0xFFB9BDC6,false);
         if(tab==2)g.text(font,"Server heal command",main,top+93,0xFFB9BDC6,false);
         if(tab==5)g.text(font,"XP shop command (blank = off)",main,top+108,0xFFB9BDC6,false);
+        if(tab==6){
+            g.text(font,"Primary model (click to cycle)",main,top+57,0xFFB9BDC6,false);
+            String state=client.aiStatus();
+            while(!state.isEmpty()&&font.width(state)>w-112)state=state.substring(0,state.length()-1);
+            g.text(font,state,main,top+91,0xFFB9BDC6,false);
+            g.text(font,"Reserved: "+client.ai.reserved()/1000+"k / 100M tokens",main,top+104,0xFFB9BDC6,false);
+            g.text(font,"Max 1 request/min; local fallback",main,top+117,0xFFB9BDC6,false);
+            g.text(font,"Key: config/k2client-ai.key",main,top+130,0xFFB9BDC6,false);
+        }
         if(tab==4){g.text(font,"Safe home (blank = off)",main,top+35,0xFFB9BDC6,false);g.text(font,"Command / use {home} placeholder",main,top+67,0xFFB9BDC6,false);}
         g.fill(main,top+h-42,left+w-8,top+h-41,0xFF363942);
         g.text(font,client.status(),main,top+h-35,0xFFE3E5E9,false);
