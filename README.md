@@ -1,10 +1,16 @@
-# K2Client 0.4.0
-Experimental Minecraft 26.4 Fabric mod for integrated single-player and localhost test servers only.
+# K2Client 0.5.0
+Minecraft 26.4 Fabric experimental local automation. Restricted to integrated single-player and localhost. No public-server automation.
 
-F7 opens Miner, Navigation, Recovery and Settings. Navigation has Tunnel, Bridge and Explore toggles, enabled by default. #mine hopper, #mine crafter, #mine quartz 64, #mine diamond_ore, #goto x y z, #pause, #resume, #stop, #status, #rtp on/off, #healcmd heal/off.
+## Commands
+- #help lists commands. #mine sand 1 or #mine sand 1 item = 1 new item. #mine sand 1 stack = 64. #mine sand 1 shulker = 1728 packed sand (one empty shulker required in inventory). #mine sand with no quantity runs until stopped. Stack sizes use the output item's actual stack limit.
+- #safehome name (or number), #safehome off, #homecmd home {home}. On successful quantity completion, request the configured command. A compatible local plugin or command is required. No teleport is guaranteed.
+- #find <block[,block]>, #goto x y z, #pause, #resume, #stop, #status, #rtp on/off, #healcmd <command>.
+- F7 Miner quantity unit selector; Storage tab for safe home, command template, drop collection, target-only filter and bulk reservation.
+ 
+## Inventory and drops
+The job measures net new matching items, not merely broken blocks. Standard ore drop aliases use normal non-Silk-Touch outputs; unusual loot tables, Silk Touch, smelting and crafting are not automatically resolved. Netherite ingots are crafted, not a mineable block. Mine ancient debris instead.
+After mining, try to walk to nearby matching dropped items (bounded search/time; normal pickup). For mass jobs (unlimited or at least 64 of a supported bulk block), distribute existing matching stacks one item per empty slot, with no item creation. The integrated server can filter other dropped items for the local mining player and pack matching items into selected empty shulkers already in the inventory, using an inventory transaction rather than physically placing boxes. Packing, strict pickup filtering, and reservation require integrated single-player, not localhost multiplayer. Existing unrelated items remain. Packing uses existing empty boxes and pauses if moved or contaminated. No automatic crafting. No guarantee every scattered item is reachable.
 
-The search scans loaded chunks at every world Y level, including buried targets. Weighted A* prefers walking over excavation or bridging. Tunneling handles ordinary natural terrain using suitable hotbar tools, with stair-step descent and ascent where clearance permits. It will not mine protected blocks, fluids, or target blocks as route obstructions. Bridges use ordinary placement interactions with spare building blocks in the hotbar, and wait for confirmed solid support. Exploration selects loaded frontier destinations, walks there, and rescans newly loaded chunks, with a 24-area limit. If local RTP is enabled, it takes priority (up to 10 attempts); the server must provide the command. Quartz aliases use nether RTP.
+Navigation: weighted A*, tunnels through supported terrain, stair steps, supported bridging and bounded exploration. Local RTP uses the server's own command. All features are experimental; test in disposable worlds.
 
-Limitations: not a complete Baritone replacement. No straight-down digging, arbitrary excavation, fluid crossing, ladder or swimming navigation, guaranteed route to every target, remote chunk access, guaranteed item collection, saved waypoints, player following, farming or schematics. Search only sees data actually loaded by the client. The bridge is limited to adjacent full-block support at the same height. No public-server automation or bypass. In-game testing required.
-
-Build: Java 25, Gradle 9.8.0, gradle build. CI runs custom assertion suites and uploads jars on success.
+Build: Java 25, Gradle 9.8.0, gradle build. GitHub Actions uploads JAR on success.

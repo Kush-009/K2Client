@@ -9,21 +9,24 @@ import java.util.function.*;
 final class ClientMenu extends Screen {
     private final K2Client client;
     private int tab=0,left,top,w,h,main;
-    private EditBox input,quantity;
+    private EditBox input,quantity,homeCommand;
+    private int unit=0;
+    private final String[] units={"item","stack","shulker"};
     private String draft,amount="";
-    private final String[] tabs={"Miner","Navigation","Recovery","Settings"};
+    private final String[] tabs={"Miner","Navigation","Recovery","Settings","Storage"};
     ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
     @Override protected void init(){
         w=Math.min(420,width-12);h=Math.min(228,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
-        input=null;quantity=null;
+        input=null;quantity=null;homeCommand=null;
         int panelW=w-112;
         for(int i=0;i<tabs.length;i++){final int n=i;button(left+8,top+35+i*24,82,(tab==i?"> ":"")+tabs[i],()->{capture();tab=n;rebuildWidgets();});}
         button(left+8,top+h-26,82,"Close",this::onClose);
         if(tab==0){
             input=box(main,top+47,panelW,draft,"Block IDs");
-            quantity=box(main,top+82,panelW,amount,"Quantity (optional)");
+            quantity=box(main,top+82,panelW*2/3-3,amount,"Quantity");
+            button(main+panelW*2/3,top+82,panelW/3,units[unit],()->{capture();unit=(unit+1)%units.length;rebuildWidgets();});
             button(main,top+108,panelW/2-3,"Find",()->run("find "+input.getValue()));
-            button(main+panelW/2+3,top+108,panelW/2-3,"Mine",()->run("mine "+input.getValue()+(quantity.getValue().isBlank()?"":" "+quantity.getValue())));
+            button(main+panelW/2+3,top+108,panelW/2-3,"Mine",()->run("mine "+input.getValue()+(quantity.getValue().isBlank()?"":" "+quantity.getValue()+" "+units[unit])));
             button(main,top+134,panelW/3-3,"Pause",()->run("pause"));
             button(main+panelW/3,top+134,panelW/3-3,"Resume",()->run("resume"));
             button(main+2*panelW/3,top+134,panelW/3,"Stop",()->run("stop"));
@@ -40,13 +43,20 @@ final class ClientMenu extends Screen {
             toggle(main,top+66,panelW,"Auto eat",()->client.config.eat,v->client.config.eat=v);
             input=box(main,top+104,panelW,client.config.heal,"Recovery command");
             button(main,top+129,panelW,"Save recovery command",()->{client.config.heal=input.getValue().replaceFirst("^/","");client.refreshSettings();});
-        }else{
+        }else if(tab==3){
             toggle(main,top+35,panelW,"Auto tool",()->client.config.tools,v->client.config.tools=v);
             toggle(main,top+58,panelW,"Inventory protection",()->client.config.inventory,v->client.config.inventory=v);
             toggle(main,top+81,panelW,"Route HUD",()->client.config.hud,v->client.config.hud=v);
             button(main,top+104,panelW,"Search radius: "+client.config.radius,()->{client.config.radius=client.config.radius>=64?16:client.config.radius+16;client.refreshSettings();rebuildWidgets();});
             button(main,top+127,panelW,"Scan budget: "+client.config.budget,()->{client.config.budget=client.config.budget>=8192?1024:client.config.budget*2;client.refreshSettings();rebuildWidgets();});
             button(main,top+150,panelW,"Durability reserve: "+client.config.durability,()->{client.config.durability=client.config.durability>=32?4:client.config.durability+4;client.refreshSettings();rebuildWidgets();});
+        }else{
+            input=box(main,top+45,panelW,client.config.safeHome,"Safe home name or number");
+            homeCommand=box(main,top+77,panelW,client.config.homeCommand,"Home command");
+            button(main,top+99,panelW,"Save safe home",()->{String name=input.getValue().strip();if(name.isEmpty()||name.matches("[A-Za-z0-9_.-]{1,40}")){client.config.safeHome=name;client.config.homeCommand=homeCommand.getValue().replaceFirst("^/","");client.refreshSettings();}});
+            toggle(main,top+121,panelW,"Collect dropped items",()->client.config.collect,v->client.config.collect=v);
+            toggle(main,top+143,panelW/2-3,"Target only",()->client.config.targetOnly,v->client.config.targetOnly=v);
+            toggle(main+panelW/2+3,top+143,panelW/2-3,"Bulk slots",()->client.config.reserveBulk,v->client.config.reserveBulk=v);
         }
     }
     private void capture(){if(tab==0&&input!=null){draft=input.getValue();amount=quantity.getValue();}}
@@ -67,6 +77,7 @@ final class ClientMenu extends Screen {
         if(tab==0){g.text(font,"Block registry IDs",main,top+36,0xFFB9BDC6,false);g.text(font,"Mining limit (blank = unlimited)",main,top+71,0xFFB9BDC6,false);}
         if(tab==1)g.text(font,"Destination  /  X Y Z",main,top+36,0xFFB9BDC6,false);
         if(tab==2)g.text(font,"Local server heal command",main,top+93,0xFFB9BDC6,false);
+        if(tab==4){g.text(font,"Safe home (blank = off)",main,top+35,0xFFB9BDC6,false);g.text(font,"Command / use {home} placeholder",main,top+67,0xFFB9BDC6,false);}
         g.fill(main,top+h-42,left+w-8,top+h-41,0xFF363942);
         g.text(font,client.status(),main,top+h-35,0xFFE3E5E9,false);
         String detail=client.detail();

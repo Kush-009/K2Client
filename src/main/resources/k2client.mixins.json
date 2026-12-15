@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.k2.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "ItemPickupMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
