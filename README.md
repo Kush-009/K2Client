@@ -1,4 +1,4 @@
-# K2Client 0.6.6
+# K2Client 0.7.0
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -35,3 +35,8 @@ The mining controller now observes block changes immediately after vanilla start
 
 ## Server-confirmed mining
 The mining controller observes vanilla prediction sequence numbers and waits until the server acknowledges the relevant sequence and vanilla reconciliation has completed. It also retains the configured mining cooldown. Restored blocks, missing acknowledgement, or an unloaded target cause a pause rather than automatic retries. Acknowledgement alone does not mean a break was accepted; the reconciled block must also differ from the original. The new mixin is read-only and does not alter server packets or mining speed rules. Test in-game on a permitted server.
+
+## Optional AI mining planner
+The F7 AI tab enables the planner and selects among ten configured gateway model names. The gateway endpoint is https://bansos.gratis/v1/chat/completions (assumed OpenAI-compatible; not yet live-tested). Enter your key locally in config/k2client-ai.key (plain text, never share/commit) or set K2_AI_API_KEY in the Minecraft launch environment. Only aggregate mining statistics are transmitted; no chat, coordinates, usernames or server address. Use only on servers where automation is permitted.
+The planner runs asynchronously and selects one of three bounded strategies: closest reachable target, higher reachable target, or earlier drop collection. It cannot change vanilla mining speed, packet handling, cooldowns, acknowledgment checks, commands or permissions. Instant-break counts are included in the planning summary, but block-breaking remains deterministic. Existing tool maintenance and recovery are local and unchanged. No AI key or live API connection is required for ordinary mining.
+Maximum one request per minute, 256 output tokens requested, 8192 tokens conservatively reserved per request, plus any reported excess. Continuous use at that reservation is about 82.58M tokens in seven days; conservative 100M-token cap across the current and previous seven UTC calendar days. The ledger k2client-ai-usage.json is written before each request and persists across restarts. Failed calls are not refunded. This is a client-side reservation limit, not a guarantee of gateway billing or shared-account consumption. On rate/quota errors, authorization failures, invalid responses, budget exhaustion or unavailable ledger, local mining remains available. On other provider errors, a later scheduled call may try gpt-6.2-sol; no immediate retry. No real API credentials are bundled. Do not delete the ledger to reset the budget. Commands: #ai on, #ai off, #ai status. Gameplay and provider integration require testing.
