@@ -341,7 +341,7 @@ public final class K2Client implements ClientModInitializer {
         BlockPos feet=mc.player.blockPosition();
         var eyes=mc.player.getEyePosition();
         List<BlockPos> ordered=patch.stream().filter(p->safePatchFace(mc,p))
-            .sorted(Comparator.comparingDouble((BlockPos p)->eyes.distanceToSqr(Vec3.atCenterOf(p))).thenComparing(Comparator.comparingInt(BlockPos::getY).reversed()))
+            .sorted(Comparator.comparingDouble((BlockPos p)->eyes.distanceToSqr(Vec3.atCenterOf(p))).thenComparing(Comparator.comparingInt((BlockPos p)->p.getY()).reversed()))
             .limit(64).toList();
         BlockPos chosen=null;
         for(BlockPos p:ordered){
