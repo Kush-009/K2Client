@@ -780,6 +780,7 @@ public final class K2Client implements ClientModInitializer {
     private boolean updateInventory(Minecraft mc){
         if(packing!=null){
             collected=packing.packed();
+            if(!packing.boxesPresent(mc)){pause(mc,"Reserved shulker missing or changed; check inventory.");return true;}
             if(collected>=limit)return false;
             if(packing.needsPacking(mc)){
                 release(mc);PickupGuard.clear();pickupUntil=0;pickupGoal=null;pickupEntityPos=null;resetRoute();
