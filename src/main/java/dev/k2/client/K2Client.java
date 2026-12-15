@@ -61,6 +61,13 @@ public final class K2Client implements ClientModInitializer {
     private int minY,maxY,ticks,nextAction,attempts,approachTicks,miningTicks;
     private final PriorityQueue<ScanCell> scanCells=new PriorityQueue<>(Comparator.comparingLong(ScanCell::distance));
     private ScanCell scanCell;
+    private static final int PATCH_MAX=4096,PATCH_MIN=96,PICKUP_BATCH=8;
+    private final Set<BlockPos> patch=new HashSet<>();
+    private final Set<BlockPos> skipped=new HashSet<>();
+    private int patchStartSections,blocksSincePickup;
+    private boolean bulkMining;
+    private BlockPos pickupEntityPos;
+
     private int cellX,cellY,cellZ,scanTotal,scanDone;
     private record ScanCell(int x0,int x1,int y0,int y1,int z0,int z1,long distance){}
     private static long axisDistance(int p,int lo,int hi){long n=p<lo?lo-p:p>hi?p-hi:0;return n*n;}
@@ -80,7 +87,7 @@ public final class K2Client implements ClientModInitializer {
             if(!config.hud||!allowed(mc)||mc.player==null||mc.gui.screen()!=null||!running) return;
             graphics.fill(8,8,222,59,0xD917191E);
             graphics.text(mc.font,"K2Client  /  "+(maintenance.active()?"Repairing":recovering?"Recovery":navigating?"Navigation":mine?"Mining":"Search"),14,14,0xFFE9E9EC,false);
-            graphics.text(mc.font,"Items: "+collected+(limit>0?"/"+limit:"")+"  |  Route: "+route.size(),14,26,0xFFACB1BD,false);
+            graphics.text(mc.font,"Items: "+collected+(limit>0?"/"+limit:"")+(bulkMining?"  |  Patch: "+patch.size():"  |  Route: "+route.size()),14,26,0xFFACB1BD,false);
             graphics.text(mc.font,miningTarget==null?message:("Target: "+miningTarget.toShortString()),14,38,0xFFAAC5E8,false);
             BlockPos p=mc.player.blockPosition();
             for(BlockPos node:route) { int dx=node.getX()-p.getX(), dz=node.getZ()-p.getZ(); if(Math.abs(dx)<=16&&Math.abs(dz)<=16) graphics.fill(202+dx,40+dz,204+dx,42+dz,0xFF739ACA); }
@@ -116,7 +123,7 @@ public final class K2Client implements ClientModInitializer {
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
         explorationGoal=null;visitedFrontiers.clear();explorationCount=0;obstruction=null;
-        origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;previousHealth = -1; attempts = 0; nextAction = 0;
+        origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;patch.clear();skipped.clear();blocksSincePickup=0;bulkMining=false;pickupEntityPos=null;previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
         maintenance.cancel(mc);release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
@@ -171,6 +178,7 @@ public final class K2Client implements ClientModInitializer {
                 if(pack&&InventoryJob.emptyBoxes(mc.player.getInventory())<request.amount()){tell(mc,"Need "+request.amount()+" empty shulker boxes in your inventory.");return;}
                 stop(mc); targets.putAll(resolved); wanted.addAll(resolved.values());drops.addAll(outputs);
                 quantity=request;targetText=arg;limit=requested;mine=mining;baseline=looseCount(mc);running=true;world=mc.level;
+                bulkMining=mine&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)));
                 boolean reserve=mine&&config.reserveBulk&&outputs.size()==1&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)))&&(limit==0||limit>=64);
                 if(mine&&mc.hasSingleplayerServer()&&(pack||reserve))inventoryJob=new InventoryJob(output,baseline,pack?request.amount():0,reserve,limit);
                 begin(mc);
@@ -192,7 +200,8 @@ public final class K2Client implements ClientModInitializer {
         }
     }
     private void begin(Minecraft mc) {
-        release(mc); resetRoute(); explorationGoal=null; radius=config.radius;scanBudget=config.budget; origin=mc.player.blockPosition(); nearest=miningTarget=null; best=Long.MAX_VALUE;
+        release(mc); resetRoute(); explorationGoal=null;patch.clear();skipped.clear();blocksSincePickup=0;pickupEntityPos=null;
+        radius=bulkMining?Math.max(64,config.radius):config.radius;scanBudget=bulkMining?Math.max(8192,config.budget):config.budget; origin=mc.player.blockPosition(); nearest=miningTarget=null; best=Long.MAX_VALUE;
         minY=mc.level.getMinY(); maxY=minY+mc.level.getHeight()-1;
         scanCells.clear();scanCell=null;scanDone=0;
         int loX=origin.getX()-radius,hiX=origin.getX()+radius,loZ=origin.getZ()-radius,hiZ=origin.getZ()+radius;
@@ -206,7 +215,7 @@ public final class K2Client implements ClientModInitializer {
                 }
             }
         }
-        scanTotal=scanCells.size();message="Searching nearby blocks...";
+        scanTotal=scanCells.size();patchStartSections=0;message=bulkMining?"Mapping mining area...":"Searching nearby blocks...";
     }
     private void tick(Minecraft mc) {
         ticks++;
@@ -262,13 +271,14 @@ public final class K2Client implements ClientModInitializer {
         }
         if(miningTarget!=null) { mineTick(mc); return; }
         if(origin==null) begin(mc);
+        if(bulkMining&&!patch.isEmpty()&&choosePatchTarget(mc))return;
         scanTick(mc);
     }
     private void scanTick(Minecraft mc){
         int budget=scanBudget;
         while(budget>0){
             if(scanCell==null){
-                if(scanCells.isEmpty()||(nearest!=null&&scanCells.peek().distance()>best)){
+                if(scanCells.isEmpty()||(!bulkMining&&nearest!=null&&scanCells.peek().distance()>best)){
                     finishScan(mc);return;
                 }
                 scanCell=scanCells.poll();
@@ -281,18 +291,27 @@ public final class K2Client implements ClientModInitializer {
             if(wanted.contains(state.getBlock())&&(!mine||state.getDestroySpeed(mc.level,cursor)>=0)){
                 long dx=cellX-origin.getX(),dy=cellY-origin.getY(),dz=cellZ-origin.getZ(),dist=dx*dx+dy*dy+dz*dz;
                 if(dist<best){best=dist;nearest=cursor.immutable();}
-                // A directly reachable match can start immediately; don't scan the entire volume.
-                if(dist<=9&&reachable(mc,mc.player.blockPosition(),cursor)){nearest=cursor.immutable();finishScan(mc);return;}
+                if(bulkMining){BlockPos pos=cursor.immutable();if(!skipped.contains(pos)&&patch.size()<PATCH_MAX)patch.add(pos);}
+                else if(dist<=9&&reachable(mc,mc.player.blockPosition(),cursor)){nearest=cursor.immutable();finishScan(mc);return;}
             }
             if(++cellY>scanCell.y1()){
                 cellY=scanCell.y0();
                 if(++cellZ>scanCell.z1()){cellZ=scanCell.z0();cellX++;}
             }
             if(cellX>scanCell.x1()){scanCell=null;scanDone++;}
+            if(bulkMining&&(patch.size()>=PATCH_MIN||(patch.size()>0&&scanDone-patchStartSections>=12))){
+                patchStartSections=scanDone;
+                if(choosePatchTarget(mc))return;
+            }
         }
-        message="Searching "+scanDone+"/"+scanTotal+" sections"+(nearest!=null?" | match found":"");
+        message=(bulkMining?"Mapping ":"Searching ")+scanDone+"/"+scanTotal+" sections"+(bulkMining?" | "+patch.size()+" cached":nearest!=null?" | match found":"");
     }
     private void finishScan(Minecraft mc){
+        if(bulkMining){
+            if(choosePatchTarget(mc))return;
+            nearest=null;
+            if(blocksSincePickup>0&&config.collect){startPickup(mc);return;}
+        }
         scanCells.clear();scanCell=null;
         if(nearest!=null){
             tell(mc,"Found "+nearest.getX()+", "+nearest.getY()+", "+nearest.getZ());
@@ -302,6 +321,59 @@ public final class K2Client implements ClientModInitializer {
         else if(config.explore&&mine)startExploration(mc);
         else pause(mc,"No matches in loaded search area.");
     }
+    private boolean validPatch(Minecraft mc,BlockPos pos){
+        if(!mc.level.hasChunkAt(pos)||skipped.contains(pos))return false;
+        var state=mc.level.getBlockState(pos);
+        return wanted.contains(state.getBlock())&&state.getDestroySpeed(mc.level,pos)>=0;
+    }
+    private boolean safePatchFace(Minecraft mc,BlockPos pos){
+        // Do not remove the player's support or excavate below a falling sand/gravel column.
+        BlockPos feet=mc.player.blockPosition();
+        if(pos.getX()==feet.getX()&&pos.getZ()==feet.getZ()&&pos.getY()>=feet.getY()-1&&pos.getY()<=feet.getY()+1)return false;
+        var above=mc.level.getBlockState(pos.above());
+        String name=blockName(above);
+        return !name.equals("sand")&&!name.equals("red_sand")&&!name.equals("gravel");
+    }
+    private boolean choosePatchTarget(Minecraft mc){
+        patch.removeIf(p->!validPatch(mc,p));
+        BlockPos feet=mc.player.blockPosition();
+        var eyes=mc.player.getEyePosition();
+        List<BlockPos> ordered=patch.stream().filter(p->safePatchFace(mc,p))
+            .sorted(Comparator.comparingDouble((BlockPos p)->eyes.distanceToSqr(Vec3.atCenterOf(p))).thenComparing(Comparator.comparingInt(BlockPos::getY).reversed()))
+            .limit(64).toList();
+        BlockPos chosen=null;
+        for(BlockPos p:ordered){
+            Vec3 center=Vec3.atCenterOf(p);
+            if(eyes.distanceTo(center)>4)break;
+            var hit=mc.level.clip(new ClipContext(eyes,center,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
+            if(hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(p)){chosen=p;break;}
+        }
+        if(chosen==null&&!ordered.isEmpty())chosen=ordered.getFirst();
+        if(chosen==null)return false;
+        miningTarget=chosen;targetAttempted=false;miningTicks=approachTicks=0;
+        resetRoute();message="Mining patch | "+patch.size()+" blocks mapped";
+        return true;
+    }
+    private void refreshPatch(Minecraft mc,BlockPos center){
+        // Small incremental update catches falling sand without restarting the large-area scan.
+        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=3;dz++)for(int dy=-3;dy<=5;dy++){
+            BlockPos p=center.offset(dx,dy,dz);
+            if(patch.size()<PATCH_MAX&&validPatch(mc,p))patch.add(p);
+        }
+    }
+    private void startPickup(Minecraft mc){
+        release(mc);resetRoute();pickupUntil=ticks+120;pickupGoal=null;pickupEntityPos=null;blocksSincePickup=0;
+        message="Collecting scattered drops...";
+    }
+    private void afterPickup(Minecraft mc){
+        release(mc);resetRoute();pickupUntil=0;pickupGoal=null;pickupEntityPos=null;
+        if(!bulkMining)begin(mc);
+        else if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null)begin(mc);
+    }
+    private void skipPatchTarget(Minecraft mc,String why){
+        if(miningTarget!=null){skipped.add(miningTarget);patch.remove(miningTarget);}
+        release(mc);miningTarget=null;resetRoute();message=why;
+    }
     private void aim(Minecraft mc,Vec3 point) {
         Vec3 delta=point.subtract(mc.player.getEyePosition());
         mc.player.setYRot((float)Math.toDegrees(Math.atan2(-delta.x,delta.z)));
@@ -309,12 +381,21 @@ public final class K2Client implements ClientModInitializer {
     }
     private void mineTick(Minecraft mc) {
         BlockPos pos=miningTarget;
-        if(mc.gameMode==null||!mc.level.hasChunkAt(pos)) { pause(mc,"Target unloaded."); return; }
+        if(mc.gameMode==null||!mc.level.hasChunkAt(pos)) { if(bulkMining)skipPatchTarget(mc,"Target unloaded; trying next.");else pause(mc,"Target unloaded."); return; }
         if(!wanted.contains(mc.level.getBlockState(pos).getBlock())) {
-            if(targetAttempted)mined++;targetAttempted=false;release(mc);miningTarget=null;resetRoute();
-            if(config.collect){pickupUntil=ticks+100;pickupGoal=null;return;}begin(mc);return;
+            boolean broke=targetAttempted;if(broke){mined++;blocksSincePickup++;}targetAttempted=false;release(mc);miningTarget=null;resetRoute();
+            if(bulkMining){
+                patch.remove(pos);refreshPatch(mc,pos);
+                if(config.collect&&(blocksSincePickup>=PICKUP_BATCH||(limit>0&&limit-collected<=blocksSincePickup)||patch.isEmpty())){startPickup(mc);return;}
+                if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null){
+                    if(config.collect&&blocksSincePickup>0)startPickup(mc);else begin(mc);
+                }
+                return;
+            }
+            if(config.collect){startPickup(mc);return;}begin(mc);return;
         }
-        if(mc.level.getBlockState(pos).getDestroySpeed(mc.level,pos)<0) { pause(mc,"Target cannot be mined."); return; }
+        if(mc.level.getBlockState(pos).getDestroySpeed(mc.level,pos)<0) { if(bulkMining)skipPatchTarget(mc,"Unmineable block; trying next.");else pause(mc,"Target cannot be mined."); return; }
+        if(bulkMining&&!safePatchFace(mc,pos)){skipPatchTarget(mc,"Unsafe mining face; trying next.");return;}
         Vec3 center=Vec3.atCenterOf(pos), eyes=mc.player.getEyePosition();
         BlockHitResult hit=mc.level.clip(new ClipContext(eyes,center,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
         if(eyes.distanceTo(center)<=4.0&&hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(pos)) {
@@ -327,7 +408,7 @@ public final class K2Client implements ClientModInitializer {
             Direction side=hit.getDirection();
             if(!breaking) { mc.gameMode.startDestroyBlock(pos,side); breaking=true;targetAttempted=true; }
             else mc.gameMode.continueDestroyBlock(pos,side);
-            if(++miningTicks>1200) pause(mc,"Mining timed out; check your tool.");
+            if(++miningTicks>1200){if(bulkMining)skipPatchTarget(mc,"Mining timed out; trying next.");else pause(mc,"Mining timed out; check your tool.");}
             return;
         }
         if(breaking&&obstruction==null) { mc.gameMode.stopDestroyBlock(); breaking=false; }
@@ -464,12 +545,12 @@ public final class K2Client implements ClientModInitializer {
         if(mc.gameMode==null){pause(mc,"No game mode.");return;}
         BlockPos feet=mc.player.blockPosition();
         if(previousStep!=null&&previousStep.equals(feet))stuckTicks++;else{stuckTicks=0;previousStep=feet;}
-        if(stuckTicks>100&&obstruction==null&&placementAttempts==0){release(mc);route.clear();stuckTicks=0;if(++replans>4){pause(mc,"Route blocked after retries.");return;}}
+        if(stuckTicks>100&&obstruction==null&&placementAttempts==0){release(mc);route.clear();stuckTicks=0;if(++replans>4){if(bulkMining&&mining)skipPatchTarget(mc,"Route blocked; trying next.");else if(bulkMining&&pickupUntil>0)afterPickup(mc);else pause(mc,"Route blocked after retries.");return;}}
         while(!route.isEmpty()&&route.peekFirst().equals(feet))route.removeFirst();
         if(!route.isEmpty()&&!plannedStand(mc,route.peekFirst())){release(mc);route.clear();obstruction=null;}
         if(route.isEmpty()){
             route.addAll(plan(mc,feet,goal,mining));
-            if(route.isEmpty()){pause(mc,"No safe loaded route; move closer or choose another target.");return;}
+            if(route.isEmpty()){if(bulkMining&&mining)skipPatchTarget(mc,"No route; trying next.");else if(bulkMining&&pickupUntil>0)afterPickup(mc);else pause(mc,"No safe loaded route; move closer or choose another target.");return;}
         }
         BlockPos step=route.peekFirst();
         if(Math.abs(step.getX()-feet.getX())+Math.abs(step.getZ()-feet.getZ())!=1||Math.abs(step.getY()-feet.getY())>1){
@@ -584,15 +665,15 @@ public final class K2Client implements ClientModInitializer {
         }
     }
     private void collectDrops(Minecraft mc){
-        if(ticks>=pickupUntil){begin(mc);pickupUntil=0;pickupGoal=null;return;}
+        if(ticks>=pickupUntil){afterPickup(mc);return;}
         var player=mc.player;
         var items=mc.level.getEntitiesOfClass(ItemEntity.class,player.getBoundingBox().inflate(8),
             e->e.isAlive()&&drops.contains(e.getItem().getItem()));
         items.sort(Comparator.comparingDouble(e->e.distanceToSqr(player)));
-        if(items.isEmpty()){stopMovement(mc);if(ticks+65>=pickupUntil){begin(mc);pickupUntil=0;pickupGoal=null;}return;}
+        if(items.isEmpty()){stopMovement(mc);if(ticks+(bulkMining?108:65)>=pickupUntil){afterPickup(mc);}return;}
         var entity=items.getFirst();BlockPos goal=entity.blockPosition();
         if(entity.distanceToSqr(player)<1.2){stopMovement(mc);return;}
-        if(!goal.equals(pickupGoal)){
+        if(!goal.equals(pickupEntityPos)||pickupGoal==null){
             BlockPos feet=player.blockPosition();List<BlockPos> candidate=List.of();BlockPos chosen=null;
             for(BlockPos p:List.of(goal,goal.below(),goal.north(),goal.south(),goal.east(),goal.west())){
                 if(!stand(mc,p)||p.equals(feet))continue;
@@ -600,7 +681,7 @@ public final class K2Client implements ClientModInitializer {
                 if(!routeTo.isEmpty()){candidate=routeTo;chosen=p;break;}
             }
             if(chosen==null){stopMovement(mc);return;}
-            resetRoute();route.addAll(candidate);pickupGoal=chosen;
+            resetRoute();route.addAll(candidate);pickupGoal=chosen;pickupEntityPos=goal;
         }
         if(!player.blockPosition().equals(pickupGoal))followRoute(mc,pickupGoal,false);else stopMovement(mc);
     }
@@ -613,6 +694,6 @@ public final class K2Client implements ClientModInitializer {
         release(mc);
         if(++attempts>10||mc.player.connection==null) { pause(mc,"Retry limit or no connection."); recovering=false; return; }
         mc.player.connection.sendCommand(SearchRules.rtp(targets.keySet().iterator().next()));
-        nextAction=ticks+COOLDOWN; origin=miningTarget=null;explorationGoal=null;resetRoute();
+        nextAction=ticks+COOLDOWN; origin=miningTarget=null;explorationGoal=null;patch.clear();skipped.clear();resetRoute();
     }
 }
