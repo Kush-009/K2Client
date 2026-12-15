@@ -2,7 +2,7 @@ package dev.k2.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -41,7 +41,7 @@ final class ToolMaintenance {
     private boolean canSwap(Minecraft mc){return mc.player!=null&&mc.gameMode!=null&&mc.player.containerMenu==mc.player.inventoryMenu&&mc.player.inventoryMenu.getCarried().isEmpty()&&mc.gui.screen()==null;}
     private boolean swap(Minecraft mc,int slot){
         if(!canSwap(mc))return false;
-        mc.gameMode.handleInventoryMouseClick(mc.player.inventoryMenu.containerId,slot<9?36+slot:slot,40,ClickType.SWAP,mc.player);
+        mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId,slot<9?36+slot:slot,40,ContainerInput.SWAP,mc.player);
         return true;
     }
     private boolean restore(Minecraft mc){
