@@ -31,6 +31,9 @@ public final class K2Client implements ClientModInitializer {
     private static final int COOLDOWN = 600;
     final ClientSettings config = ClientSettings.load();
     private KeyMapping menuKey;
+    private final ToolMaintenance maintenance=new ToolMaintenance();
+    private int lastToolSlot=-1;
+    private Item lastToolItem;
     private final Deque<BlockPos> route = new ArrayDeque<>();
     private BlockPos previousStep, obstruction, explorationGoal, pickupGoal;
     private final Set<Item> drops=new HashSet<>();
@@ -68,7 +71,7 @@ public final class K2Client implements ClientModInitializer {
             Minecraft mc=Minecraft.getInstance();
             if(!config.hud||!allowed(mc)||mc.player==null||mc.gui.screen()!=null||!running) return;
             graphics.fill(8,8,222,59,0xD917191E);
-            graphics.text(mc.font,"K2Client  /  "+(recovering?"Recovery":navigating?"Navigation":mine?"Mining":"Search"),14,14,0xFFE9E9EC,false);
+            graphics.text(mc.font,"K2Client  /  "+(maintenance.active()?"Repairing":recovering?"Recovery":navigating?"Navigation":mine?"Mining":"Search"),14,14,0xFFE9E9EC,false);
             graphics.text(mc.font,"Items: "+collected+(limit>0?"/"+limit:"")+"  |  Route: "+route.size(),14,26,0xFFACB1BD,false);
             graphics.text(mc.font,miningTarget==null?message:("Target: "+miningTarget.toShortString()),14,38,0xFFAAC5E8,false);
             BlockPos p=mc.player.blockPosition();
@@ -77,7 +80,7 @@ public final class K2Client implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             if (!message.startsWith("#")) return true;
             String command = message.substring(1).strip();
-            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|help)(\\s.*)?")) return true;
+            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|help)(\\s.*)?")) return true;
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> handle(mc, command));
             return false;
@@ -102,7 +105,7 @@ public final class K2Client implements ClientModInitializer {
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
     }
     private void stop(Minecraft mc) {
-        release(mc); running = recovering = false; targets.clear(); wanted.clear();
+        maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;release(mc); running = recovering = false; targets.clear(); wanted.clear();
         PickupGuard.clear();jobEpoch++;if(inventoryJob!=null)inventoryJob.cancel();inventoryJob=null;inventoryPending=false;
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
@@ -110,7 +113,7 @@ public final class K2Client implements ClientModInitializer {
         origin = nearest = miningTarget = null; previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
-        release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
+        maintenance.cancel(mc);release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
     }
     void handle(Minecraft mc,String raw) {
         String[] parts = raw.split("\\s+",2);
@@ -119,12 +122,17 @@ public final class K2Client implements ClientModInitializer {
             tell(mc,"#find <block[,block]> | #mine <block> [quantity] [item|stack|shulker]");
             tell(mc,"#safehome <name|number|off> | #homecmd <command with {home}> | #rtp on/off | #healcmd <command>");
             tell(mc,"#goto x y z | #pause | #resume | #stop | #status | F7 settings");
+            tell(mc,"#repair on/off | #shopcmd <local command> | F7 > Tools");
             return;
         }
         if(cmd.equals("stop")) { stop(mc); tell(mc,"Stopped."); return; }
         if(cmd.equals("safehome")){if(arg.isBlank()){tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
             if(!arg.equalsIgnoreCase("off")&&!arg.matches("[A-Za-z0-9_.-]{1,40}")){tell(mc,"Use a simple home name or number.");return;}
             config.safeHome=arg.equalsIgnoreCase("off")?"":arg;config.save();tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
+        if(cmd.equals("repair")){if(!arg.equalsIgnoreCase("on")&&!arg.equalsIgnoreCase("off")){tell(mc,"Auto repair: "+config.repair+" | #repair on/off");return;}
+            config.repair=arg.equalsIgnoreCase("on");config.save();if(!config.repair&&maintenance.active())pause(mc,"Auto repair disabled.");tell(mc,"Auto repair: "+config.repair);return;}
+        if(cmd.equals("shopcmd")){if(arg.isBlank()){tell(mc,"Shop command: /"+config.shopCommand);return;}
+            config.shopCommand=arg.equalsIgnoreCase("off")?"":arg.replaceFirst("^/","");config.save();tell(mc,"Local shop command saved.");return;}
         if(cmd.equals("homecmd")){if(arg.isBlank()){tell(mc,"Home command: /"+config.homeCommand);return;}
             config.homeCommand=arg.replaceFirst("^/","");config.save();tell(mc,"Home command saved.");return;}
         if(!allowed(mc)||mc.level==null||mc.player==null) { tell(mc,"Available only in local test worlds and localhost servers."); return; }
@@ -186,18 +194,15 @@ public final class K2Client implements ClientModInitializer {
         ticks++;
         while(menuKey.consumeClick()) { if(mc.gui.screen()==null){release(mc);mc.gui.setScreen(new ClientMenu(this));} }
         if(mc.level==null||mc.player==null||!allowed(mc)) { stop(mc); world=null; autoRtp=config.rtp; healCommand=config.heal; return; }
-        if(world!=mc.level) { world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
+        if(world!=mc.level) { maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
         if(!running||(!navigating&&targets.isEmpty())) {PickupGuard.clear();return;}
         if(mc.gui.screen()!=null) { PickupGuard.clear();release(mc); return; }
-        if(mine&&mc.hasSingleplayerServer()&&config.targetOnly)PickupGuard.set(mc.player.getUUID(),drops);else PickupGuard.clear();
+        if(mine&&!maintenance.active()&&mc.hasSingleplayerServer()&&config.targetOnly)PickupGuard.set(mc.player.getUUID(),drops);else PickupGuard.clear();
         float health=mc.player.getHealth();
         boolean danger=mc.player.isInLava()||(previousHealth>=0&&health<previousHealth)||health<8;
         previousHealth=health;
         if(health<=0) { stop(mc); tell(mc,"Stopped after death."); return; }
-        if(mine&&!navigating){if(updateInventory(mc))return;
-            if(limit>0&&collected>=limit){finish(mc);return;}
-        }
-        if(danger&&!recovering) { release(mc); recovering=true; tell(mc,"Danger: recovery paused mining."); }
+        if(danger&&!recovering) { maintenance.cancel(mc);release(mc); recovering=true; tell(mc,"Danger: recovery paused mining."); }
         if(recovering) {
             if(config.eat&&!mc.player.isInLava()&&eat(mc))return;
             if(eating){mc.options.keyUse.setDown(false);eating=false;}
@@ -207,6 +212,24 @@ public final class K2Client implements ClientModInitializer {
                 if(running&&!healCommand.isBlank()&&mc.player.connection!=null) mc.player.connection.sendCommand(healCommand);
             }
             return;
+        }
+        if(maintenance.active()){
+            PickupGuard.clear();
+            if(!config.repair){returnForTool(mc,"Automatic repair disabled.");return;}
+            var result=maintenance.tick(mc,config,ticks);
+            if(result==ToolMaintenance.State.DONE){tell(mc,"Tool repaired. Resuming task.");if(navigating)resetRoute();else begin(mc);}
+            else if(result==ToolMaintenance.State.FAILED){returnForTool(mc,maintenance.reason());}
+            else if(!maintenance.reason().equals(message))tell(mc,maintenance.reason());
+            return;
+        }
+        if(mine&&!navigating){if(updateInventory(mc))return;
+            if(limit>0&&collected>=limit){finish(mc);return;}
+        }
+        if((mine||navigating)&&lastToolSlot>=0){
+            var tool=mc.player.getInventory().getItem(lastToolSlot);
+            if(tool.getItem()==lastToolItem&&ToolMaintenance.low(tool,config.durability)){
+                startToolMaintenance(mc,lastToolSlot);return;
+            }
         }
         if(ticks<nextAction) return;
         if(config.eat&&mc.player.getFoodData().getFoodLevel()<16&&eat(mc))return;
@@ -260,7 +283,7 @@ public final class K2Client implements ClientModInitializer {
             if(jumping){mc.options.keyJump.setDown(false);jumping=false;}
             if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
             if(obstruction!=null){if(breaking)mc.gameMode.stopDestroyBlock();breaking=false;obstruction=null;obstructionTicks=0;}
-            if(!breaking&&!selectTool(mc,pos)){pause(mc,"No suitable tool above durability threshold.");return;}
+            if(!breaking&&!selectTool(mc,pos)){if(running&&!maintenance.active())pause(mc,"No suitable tool.");return;}
             aim(mc,center);
             Direction side=hit.getDirection();
             if(!breaking) { mc.gameMode.startDestroyBlock(pos,side); breaking=true;targetAttempted=true; }
@@ -376,7 +399,7 @@ public final class K2Client implements ClientModInitializer {
         }
         if(!p.equals(obstruction)||!breaking){
             if(breaking)mc.gameMode.stopDestroyBlock();
-            if(!selectTool(mc,p)){pause(mc,"No suitable tunnel tool.");return false;}
+            if(!selectTool(mc,p)){if(running&&!maintenance.active())pause(mc,"No suitable tunnel tool.");return false;}
             obstruction=p;obstructionTicks=0;aim(mc,center);mc.gameMode.startDestroyBlock(p,hit.getDirection());breaking=true;
         }else{aim(mc,center);mc.gameMode.continueDestroyBlock(p,hit.getDirection());}
         if(++obstructionTicks>1200)pause(mc,"Tunnel mining timed out.");
@@ -430,14 +453,34 @@ public final class K2Client implements ClientModInitializer {
         for(int i=0;i<9;i++){
             if(!config.tools&&i!=inventory.getSelectedSlot())continue;
             var stack=inventory.getItem(i);
-            if(stack.isDamageableItem()&&stack.getMaxDamage()-stack.getDamageValue()<=config.durability)continue;
+            // Low tools are considered here but never used for a mining action until maintenance succeeds.
             if(state.requiresCorrectToolForDrops()&&!stack.isCorrectToolForDrops(state))continue;
             float speed=stack.getDestroySpeed(state);
             if(speed>best){best=speed;chosen=i;}
         }
         return chosen;
     }
-    private boolean selectTool(Minecraft mc,BlockPos pos){int slot=toolSlot(mc,pos);if(slot<0)return false;mc.player.getInventory().setSelectedSlot(slot);return true;
+    private boolean selectTool(Minecraft mc,BlockPos pos){
+        int slot=toolSlot(mc,pos);if(slot<0)return false;
+        var stack=mc.player.getInventory().getItem(slot);
+        lastToolSlot=slot;lastToolItem=stack.getItem();
+        if(ToolMaintenance.low(stack,config.durability)){startToolMaintenance(mc,slot);return false;}
+        mc.player.getInventory().setSelectedSlot(slot);return true;
+    }
+    private void startToolMaintenance(Minecraft mc,int slot){
+        release(mc);PickupGuard.clear();
+        var tool=mc.player.getInventory().getItem(slot);
+        if(!config.repair){returnForTool(mc,"Tool durability reserve reached.");return;}
+        if(!ToolMaintenance.hasMending(tool)){returnForTool(mc,"Low durability; tool has no Mending.");return;}
+        maintenance.start(mc,slot,ticks);tell(mc,"Repairing Mending tool with XP bottles.");
+    }
+    private void returnForTool(Minecraft mc,String reason){
+        pause(mc,reason);String home=config.safeHome,cmd=config.homeCommand;
+        lastToolSlot=-1;lastToolItem=null;
+        if(!home.isBlank()&&!cmd.isBlank()&&mc.player!=null&&mc.player.connection!=null&&allowed(mc)){
+            mc.player.connection.sendCommand(cmd.replace("{home}",home).replaceFirst("^/",""));
+            tell(mc,reason+" Requested safe home: "+home+". Mining paused.");
+        }else tell(mc,reason+" Mining paused; no safe home configured.");
     }
     private boolean eat(Minecraft mc){
         if(mc.player.getFoodData().getFoodLevel()>=20)return false;
@@ -523,7 +566,7 @@ public final class K2Client implements ClientModInitializer {
         if(!player.blockPosition().equals(pickupGoal))followRoute(mc,pickupGoal,false);else stopMovement(mc);
     }
     String targetText(){return targetText;}
-    String status(){return (running?(recovering?"Recovering":navigating?"Navigating":"Running"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
+    String status(){return (running?(maintenance.active()?"Repairing":recovering?"Recovering":navigating?"Navigating":"Running"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
     String detail(){return message;}
     boolean isAllowed(){return allowed(Minecraft.getInstance());}
     void refreshSettings(){autoRtp=config.rtp;healCommand=config.heal;config.save();}
