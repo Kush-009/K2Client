@@ -1,4 +1,4 @@
-# K2Client 0.5.0
+# K2Client 0.6.0
 Minecraft 26.4 Fabric experimental local automation. Restricted to integrated single-player and localhost. No public-server automation.
 
 ## Commands
@@ -14,3 +14,6 @@ After mining, try to walk to nearby matching dropped items (bounded search/time;
 Navigation: weighted A*, tunnels through supported terrain, stair steps, supported bridging and bounded exploration. Local RTP uses the server's own command. All features are experimental; test in disposable worlds.
 
 Build: Java 25, Gradle 9.8.0, gradle build. GitHub Actions uploads JAR on success.
+
+## Tool maintenance
+F7 > Tools: Auto Mending, XP shop request, repair target (default 80%), local shop command. Settings > durability reserve (default 12). #repair on/off and #shopcmd <command>. Monitor active tool before mining; use actual XP bottles from inventory via ordinary offhand swaps and item interactions. Keep tool equipped, restore original offhand where possible, resume on observed repair. Stop on missing progress or bottle limit. If no Mending or repair fails, request configured safe home and pause. With no bottles, issue local shop command once (default /shop), then wait for XP bottles. Shop GUIs require manual selection; a supported direct in-game currency purchase command may be configured explicitly for localhost. No real-money purchases. No public-server automation. In-game verification required.
