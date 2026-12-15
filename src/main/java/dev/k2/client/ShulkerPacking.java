@@ -24,7 +24,7 @@ final class ShulkerPacking {
     private final List<ItemStack> boxes=new ArrayList<>();
     private Phase phase=Phase.IDLE;
     private int index=-1,source=-1,selected=-1,stepAt,deadline,sequence=-1,initialSequence,expectedCount,matchingBeforePickup;
-    private ItemStack original=ItemStack.EMPTY;
+    private ItemStack original=ItemStack.EMPTY, sourceStack=ItemStack.EMPTY;
     private BlockPos site;
     private Block boxBlock;
     private boolean attack,walk;
@@ -35,7 +35,7 @@ final class ShulkerPacking {
         var inv=mc.player.getInventory();
         for(int i=0;i<36&&boxes.size()<count;i++){
             var s=inv.getItem(i);
-            if(InventoryJob.isBox(s)&&InventoryJob.contents(s).stream().allMatch(ItemStack::isEmpty))boxes.add(s.copy());
+            if(InventoryJob.isBox(s)&&InventoryJob.contents(s).stream().allMatch(ItemStack::isEmpty))for(int n=0;n<s.getCount()&&boxes.size()<count;n++)boxes.add(s.copyWithCount(1));
         }
     }
     boolean active(){return phase!=Phase.IDLE;}
@@ -50,11 +50,14 @@ final class ShulkerPacking {
     }
     int packed(){int n=0;for(var s:boxes)n+=Math.max(0,contents(s));return n;}
     boolean boxesPresent(Minecraft mc){
-        boolean[] used=new boolean[36];
-        for(var box:boxes){boolean found=false;for(int i=0;i<36;i++)if(!used[i]&&ItemStack.matches(mc.player.getInventory().getItem(i),box)){used[i]=true;found=true;break;}if(!found)return false;}
+        int[] used=new int[36];
+        for(var box:boxes){boolean found=false;for(int i=0;i<36;i++){
+            var stack=mc.player.getInventory().getItem(i);
+            if(used[i]<stack.getCount()&&ItemStack.isSameItemSameComponents(stack,box)){used[i]++;found=true;break;}
+        }if(!found)return false;}
         return true;
     }
-    private int matchingBoxes(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(boxes.get(index).getItem())&&contents(s)==expectedCount)n++;}return n;}
+    private int matchingBoxes(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(boxes.get(index).getItem())&&contents(s)==expectedCount)n+=s.getCount();}return n;}
     private int loose(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(item))n+=s.getCount();}return n;}
     private int fresh(Minecraft mc){return Math.max(0,loose(mc)-baseline);}
     private int emptySlots(Minecraft mc){int n=0;for(int i=0;i<36;i++)if(mc.player.getInventory().getItem(i).isEmpty())n++;return n;}
@@ -65,7 +68,7 @@ final class ShulkerPacking {
     private boolean inventoryReady(Minecraft mc){return mc.player.containerMenu==mc.player.inventoryMenu&&mc.player.inventoryMenu.getCarried().isEmpty()&&mc.gui.screen()==null;}
     private int findBox(Minecraft mc,ItemStack wanted){
         var inv=mc.player.getInventory();
-        for(int i=0;i<36;i++)if(ItemStack.matches(inv.getItem(i),wanted))return i;
+        for(int i=0;i<36;i++)if(!inv.getItem(i).isEmpty()&&ItemStack.isSameItemSameComponents(inv.getItem(i),wanted))return i;
         return -1;
     }
     private int sequence(Minecraft mc){return ((BreakAcknowledgements)(Object)mc.level).k2$currentSequence();}
@@ -134,7 +137,7 @@ final class ShulkerPacking {
             source=findBox(mc,boxes.get(index));if(source<0)return fail(mc,"Reserved shulker missing or changed.");
             site=findSite(mc);if(site==null)return fail(mc,"No safe adjacent place for a shulker. Move to level open ground.");
             selected=inv.getSelectedSlot();boxBlock=((BlockItem)boxes.get(index).getItem()).getBlock();
-            expectedCount=contents(boxes.get(index));original=inv.getItem(selected).copy();
+            expectedCount=contents(boxes.get(index));original=inv.getItem(selected).copy();sourceStack=inv.getItem(source).copy();
             if(source!=selected){swap(mc,source,selected);next(Phase.SWAPPED,ticks,8);}
             else next(Phase.SWAPPED,ticks,1);
             return true;
@@ -144,7 +147,7 @@ final class ShulkerPacking {
         if(ticks<stepAt)return true;
         switch(phase){
             case SWAPPED -> {
-                if(!inventoryReady(mc)||!ItemStack.matches(inv.getItem(selected),boxes.get(index)))return fail(mc,"Shulker inventory move was not accepted.");
+                if(!inventoryReady(mc)||!ItemStack.matches(inv.getItem(selected),sourceStack))return fail(mc,"Shulker inventory move was not accepted.");
                 if(!air(mc,site)||!air(mc,site.above())||!floor(mc,site.below()))return fail(mc,"Placement site changed.");
                 Vec3 top=Vec3.atCenterOf(site.below()).add(0,.5,0);var h=hit(mc,top.add(0,-.01,0));
                 if(h==null||!h.getBlockPos().equals(site.below())||h.getDirection()!=Direction.UP)return fail(mc,"Placement face is obstructed.");
@@ -156,7 +159,7 @@ final class ShulkerPacking {
             }
             case PLACING -> {
                 if(!ack(mc))return true;
-                if(mc.level.getBlockState(site).getBlock()!=boxBlock||!inv.getItem(selected).isEmpty())return fail(mc,"Server did not accept shulker placement.");
+                if(mc.level.getBlockState(site).getBlock()!=boxBlock||!ItemStack.matches(inv.getItem(selected),sourceStack.getCount()==1?ItemStack.EMPTY:sourceStack.copyWithCount(sourceStack.getCount()-1)))return fail(mc,"Server did not accept shulker placement.");
                 if(source!=selected){
                     if(!inventoryReady(mc)||!ItemStack.matches(inv.getItem(source),original))return fail(mc,"Inventory changed during placement.");
                     swap(mc,source,selected);
@@ -220,7 +223,7 @@ final class ShulkerPacking {
                 if(matchingBoxes(mc)>matchingBeforePickup)for(int i=0;i<36;i++){
                     var stack=inv.getItem(i);
                     if(stack.is(boxes.get(index).getItem())&&contents(stack)==expectedCount){
-                        boxes.set(index,stack.copy());release(mc);phase=Phase.IDLE;site=null;return true;
+                        boxes.set(index,stack.copyWithCount(1));release(mc);phase=Phase.IDLE;site=null;return true;
                     }
                 }
                 if(!air(mc,site)||!air(mc,site.above())||!floor(mc,site.below()))return fail(mc,"Pickup site no longer safe.");
