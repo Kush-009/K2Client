@@ -56,16 +56,20 @@ final class AiPlanner {
     private void load() throws Exception{
         if(ledgerFailed)throw new IllegalStateException("Ledger unavailable");
         if(usage!=null)return;
-        usage=Files.exists(LEDGER)?GSON.fromJson(Files.readString(LEDGER),Usage.class):new Usage();
-        if(usage==null||usage.days==null||usage.lastRequest<0||usage.blockedUntil<0)throw new IllegalStateException("Invalid ledger");
-        reserved=usage.total(System.currentTimeMillis());
+        try{
+            Usage candidate=Files.exists(LEDGER)?GSON.fromJson(Files.readString(LEDGER),Usage.class):new Usage();
+            if(candidate==null||candidate.days==null||candidate.lastRequest<0||candidate.blockedUntil<0)throw new IllegalStateException("Invalid ledger");
+            reserved=candidate.total(System.currentTimeMillis());usage=candidate;
+        }catch(Exception e){ledgerFailed=true;throw e;}
     }
     private void persist() throws Exception{
-        Files.createDirectories(CONFIG);
-        Path tmp=Files.createTempFile(CONFIG,"k2-usage-",".tmp");
-        try{Files.writeString(tmp,GSON.toJson(usage),StandardCharsets.UTF_8);
-            Files.move(tmp,LEDGER,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
-        }finally{Files.deleteIfExists(tmp);}
+        try{
+            Files.createDirectories(CONFIG);
+            Path tmp=Files.createTempFile(CONFIG,"k2-usage-",".tmp");
+            try{Files.writeString(tmp,GSON.toJson(usage),StandardCharsets.UTF_8);
+                Files.move(tmp,LEDGER,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            }finally{Files.deleteIfExists(tmp);}
+        }catch(Exception e){ledgerFailed=true;throw e;}
     }
     private void block(long now,long duration) throws Exception{usage.blockedUntil=Math.max(usage.blockedUntil,now+duration);persist();}
     void request(int epoch,String selected,String summary){
@@ -112,7 +116,7 @@ final class AiPlanner {
                 decision=new Decision(epoch,strategy,model);status="AI / "+strategy.name();useFallback=false;
             }catch(Exception e){
                 // A failed ledger write must never allow another untracked call.
-                if(e instanceof java.io.IOException&&usage!=null){ledgerFailed=true;status="Offline / ledger or connection error";}
+                if(ledgerFailed){status="Offline / usage ledger unavailable";}
                 else{status="Offline / request unavailable";useFallback=true;}
                 decision=null;
             }finally{busy=false;}
