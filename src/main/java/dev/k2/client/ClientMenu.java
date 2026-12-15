@@ -61,7 +61,7 @@ final class ClientMenu extends Screen {
             toggle(main,top+35,panelW,"Auto Mending",()->client.config.repair,v->client.config.repair=v);
             toggle(main,top+58,panelW,"Request XP shop",()->client.config.shopBottles,v->client.config.shopBottles=v);
             button(main,top+81,panelW,"Repair target: "+client.config.repairPercent+"%",()->{client.config.repairPercent=client.config.repairPercent>=100?50:client.config.repairPercent+10;client.refreshSettings();rebuildWidgets();});
-            input=box(main,top+119,panelW,client.config.shopCommand,"Local shop command");
+            input=box(main,top+119,panelW,client.config.shopCommand,"Server shop command");
             button(main,top+142,panelW,"Save shop command",()->{client.config.shopCommand=input.getValue().strip().replaceFirst("^/","");client.refreshSettings();});
         }
     }
@@ -69,7 +69,7 @@ final class ClientMenu extends Screen {
     private EditBox box(int x,int y,int width,String value,String hint){EditBox b=new EditBox(font,x,y,width,19,Component.literal(hint));b.setMaxLength(180);b.setValue(value);addRenderableWidget(b);return b;}
     private void button(int x,int y,int width,String name,Runnable action){addRenderableWidget(Button.builder(Component.literal(name),b->action.run()).bounds(x,y,width,19).build());}
     private void toggle(int x,int y,int width,String name,BooleanSupplier get,Consumer<Boolean> set){button(x,y,width,name+"  /  "+(get.getAsBoolean()?"ON":"OFF"),()->{set.accept(!get.getAsBoolean());client.refreshSettings();rebuildWidgets();});}
-    private void run(String cmd){capture();client.handle(Minecraft.getInstance(),cmd);}
+    private void run(String cmd){capture();client.handle(Minecraft.getInstance(),cmd);if(cmd.startsWith("mine ")||cmd.startsWith("find ")||cmd.startsWith("goto ")||cmd.equals("resume"))onClose();}
     @Override public boolean isPauseScreen(){return false;}
     @Override public void extractRenderState(GuiGraphicsExtractor g){
         g.fill(0,0,width,height,0x85000000);
@@ -79,10 +79,10 @@ final class ClientMenu extends Screen {
         g.fill(left,top,left+w,top+2,0xFF819DBF);
         g.text(font,"K2 CLIENT",left+10,top+13,0xFFF2F2F3,false);
         g.text(font,tabs[tab],main,top+13,0xFFF2F2F3,false);
-        g.text(font,client.isAllowed()?"Local world":"Automation unavailable",main,top+25,0xFF9CA5B1,false);
+        g.text(font,client.isAllowed()?"Automation available":"Server approval required",main,top+25,0xFF9CA5B1,false);
         if(tab==0){g.text(font,"Block registry IDs",main,top+36,0xFFB9BDC6,false);g.text(font,"Mining limit (blank = unlimited)",main,top+71,0xFFB9BDC6,false);}
         if(tab==1)g.text(font,"Destination  /  X Y Z",main,top+36,0xFFB9BDC6,false);
-        if(tab==2)g.text(font,"Local server heal command",main,top+93,0xFFB9BDC6,false);
+        if(tab==2)g.text(font,"Server heal command",main,top+93,0xFFB9BDC6,false);
         if(tab==5)g.text(font,"XP shop command (blank = off)",main,top+108,0xFFB9BDC6,false);
         if(tab==4){g.text(font,"Safe home (blank = off)",main,top+35,0xFFB9BDC6,false);g.text(font,"Command / use {home} placeholder",main,top+67,0xFFB9BDC6,false);}
         g.fill(main,top+h-42,left+w-8,top+h-41,0xFF363942);
