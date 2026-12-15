@@ -1,4 +1,4 @@
-# K2Client 0.7.1
+# K2Client 0.8.0
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -43,3 +43,6 @@ Maximum one request per minute, 256 output tokens requested, 8192 tokens conserv
 
 ## API key entry
 F7 > AI > API key: paste your own gateway key into the masked field and press Save key. Remove key deletes the locally stored key. The field does not display an existing key. Keys are stored locally in config/k2client-ai.key (plaintext, not encrypted); the environment variable is a fallback if no file key exists. Never share or commit the key file. Saving a key does not reset the usage ledger or provider backoff. AI remains optional.
+
+## Vanilla held-attack and shulker packing (0.8.0)
+Mining aims at each validated face and holds the normal attack key. No direct start/continue/stop destroy calls. The key releases when the crosshair no longer matches, during menus, repairs, movement and server reconciliation. Configured cooldowns and rejection checks remain enabled. Shulker jobs use actual boxes, placement, normal container quick-move, closing, breaking and recovering the box. Empty boxes are required at job start; use open level ground and servers that permit automation and ordinary shulker placement. If a server refuses an interaction, a box is missing, or a transaction is interrupted, the task pauses; check the placed box and inventory manually. Partial stacks mixed with pre-existing stock may require manual handling. Strict pickup filtering and bulk slot reservation remain integrated-world-only. In-game testing is required.
