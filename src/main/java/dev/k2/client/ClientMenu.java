@@ -80,7 +80,7 @@ final class ClientMenu extends Screen {
             keyConfigured=client.ai.hasKey();
             apiKey=box(main,top+102,panelW,"","Paste API key");
             apiKey.setMaxLength(8192);
-            apiKey.setFormatter((value,offset)->FormattedCharSequence.forward("*".repeat(value.length()),Style.EMPTY));
+            apiKey.addFormatter((value,offset)->FormattedCharSequence.forward("*".repeat(value.length()),Style.EMPTY));
             button(main,top+124,panelW/2-3,"Save key",()->{
                 keyNotice=client.ai.saveKey(apiKey.getValue());
                 if(keyNotice.equals("API key saved locally."))apiKey.setValue("");
