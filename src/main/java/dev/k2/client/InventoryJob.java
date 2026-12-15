@@ -22,9 +22,9 @@ final class InventoryJob {
     private boolean initialized;
     InventoryJob(Item item,int baseline,int boxes,boolean reserve,int limit){this.item=item;this.baseline=baseline;this.boxes=boxes;this.reserve=reserve;this.limit=limit;}
     void cancel(){cancelled=true;}
-    static boolean isBox(ItemStack s){return !s.isEmpty()&&s.getCount()==1&&s.getItem() instanceof BlockItem b&&b.getBlock() instanceof ShulkerBoxBlock;}
+    static boolean isBox(ItemStack s){return !s.isEmpty()&&s.getItem() instanceof BlockItem b&&b.getBlock() instanceof ShulkerBoxBlock;}
     static NonNullList<ItemStack> contents(ItemStack s){var list=NonNullList.withSize(27,ItemStack.EMPTY);s.getOrDefault(DataComponents.CONTAINER,ItemContainerContents.EMPTY).copyInto(list);return list;}
-    static int emptyBoxes(Inventory inv){int n=0;for(int i=0;i<36;i++){var s=inv.getItem(i);if(isBox(s)&&contents(s).stream().allMatch(ItemStack::isEmpty))n++;}return n;}
+    static int emptyBoxes(Inventory inv){int n=0;for(int i=0;i<36;i++){var s=inv.getItem(i);if(isBox(s)&&contents(s).stream().allMatch(ItemStack::isEmpty))n+=s.getCount();}return n;}
     private int loose(Inventory inv){int n=0;for(int i=0;i<36;i++){var s=inv.getItem(i);if(s.is(item))n+=s.getCount();}return n;}
     Result update(ServerPlayer player){
         if(cancelled)return new Result(0,false,"");
