@@ -58,6 +58,7 @@ public final class K2Client implements ClientModInitializer {
     private final Set<Item> drops=new HashSet<>();
     private MiningQuantity quantity=MiningQuantity.unlimited("");
     private InventoryJob inventoryJob;
+    private ShulkerPacking packing;
     private int baseline, collected, pickupUntil, jobEpoch;
     private boolean inventoryPending, targetAttempted;
     private static final Set<String> BULK=Set.of("sand","red_sand","gravel","dirt","stone","cobblestone","netherrack","deepslate","cobbled_deepslate","end_stone","blackstone");
@@ -196,7 +197,7 @@ public final class K2Client implements ClientModInitializer {
             mc.execute(() -> handle(mc, command));
             return false;
         });
-        ClientTickEvents.START_CLIENT_TICK.register(this::attackInput);
+        ClientTickEvents.START_CLIENT_TICK.register(mc->{attackInput(mc);if(running&&packing!=null&&packing.active())packing.input(mc);});
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
     private boolean allowed(Minecraft mc) {
@@ -216,7 +217,7 @@ public final class K2Client implements ClientModInitializer {
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
     }
     private void stop(Minecraft mc) {
-        resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
+        if(packing!=null){packing.cancel(mc);packing=null;}resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
         PickupGuard.clear();jobEpoch++;if(inventoryJob!=null)inventoryJob.cancel();inventoryJob=null;inventoryPending=false;
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
@@ -224,7 +225,7 @@ public final class K2Client implements ClientModInitializer {
         origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;patch.clear();skipped.clear();blocksSincePickup=0;bulkMining=false;patchReady=false;pickupEntityPos=null;previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
-        maintenance.cancel(mc);resetBreakDelay();release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
+        if(packing!=null)packing.cancel(mc);maintenance.cancel(mc);resetBreakDelay();release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
     }
     void handle(Minecraft mc,String raw) {
         String[] parts = raw.split("\\s+",2);
@@ -277,13 +278,13 @@ public final class K2Client implements ClientModInitializer {
                 int requested;
                 try{requested=request.items(output.getDefaultInstance().getMaxStackSize());}catch(IllegalArgumentException e){tell(mc,e.getMessage());return;}
                 boolean pack=mining&&request.unit()==MiningQuantity.Unit.SHULKER;
-                if(pack&&(!mc.hasSingleplayerServer()||!mc.getSingleplayerServer().isRunning())){tell(mc,"Shulker packing requires an integrated single-player world.");return;}
                 if(pack&&InventoryJob.emptyBoxes(mc.player.getInventory())<request.amount()){tell(mc,"Need "+request.amount()+" empty shulker boxes in your inventory.");return;}
                 stop(mc); targets.putAll(resolved); wanted.addAll(resolved.values());drops.addAll(outputs);
                 quantity=request;targetText=arg;limit=requested;mine=mining;baseline=looseCount(mc);running=true;world=mc.level;
                 bulkMining=mine&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)));
                 boolean reserve=mine&&config.reserveBulk&&outputs.size()==1&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)))&&(limit==0||limit>=64);
-                if(mine&&mc.hasSingleplayerServer()&&(pack||reserve))inventoryJob=new InventoryJob(output,baseline,pack?request.amount():0,reserve,limit);
+                if(pack)packing=new ShulkerPacking(mc,output,baseline,request.amount(),limit);
+                else if(mine&&mc.hasSingleplayerServer()&&reserve)inventoryJob=new InventoryJob(output,baseline,0,true,limit);
                 begin(mc);
                 tell(mc,(mine?"Mining search ":"Searching ")+targets.keySet());
             }
@@ -296,7 +297,7 @@ public final class K2Client implements ClientModInitializer {
                 } catch(NumberFormatException e){tell(mc,"Invalid coordinates.");}
             }
             case "pause" -> pause(mc,"Paused.");
-            case "resume" -> { if(!targets.isEmpty()||navigating) { resetAiTask();running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
+            case "resume" -> { if(packing!=null&&packing.active()){tell(mc,"Check and retrieve the placed shulker, then start a new mining job.");return;} if(!targets.isEmpty()||navigating) { resetAiTask();running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
             case "status" -> tell(mc,"Running="+running+", mine="+mine+", targets="+targets.keySet()+", RTP="+autoRtp+", recovering="+recovering);
             case "rtp" -> { if(!arg.equals("on")&&!arg.equals("off")) { tell(mc,"Use #rtp on/off"); return; } autoRtp=arg.equals("on"); config.rtp=autoRtp;config.save(); tell(mc,"RTP "+autoRtp+" (local server plugin required)"); }
             case "healcmd" -> { healCommand=arg.equals("off")?"":arg.replaceFirst("^/",""); config.heal=healCommand;config.save(); tell(mc,"Recovery command configured."); }
@@ -322,10 +323,21 @@ public final class K2Client implements ClientModInitializer {
     }
     private void tick(Minecraft mc) {
         ticks++;
-        while(menuKey.consumeClick()) { if(mc.gui.screen()==null){release(mc);mc.gui.setScreen(new ClientMenu(this));} }
+        while(menuKey.consumeClick()) { if(mc.gui.screen()==null){if(packing!=null&&packing.active()){pause(mc,"Packing interrupted; check the box before restarting.");}release(mc);mc.gui.setScreen(new ClientMenu(this));} }
         if(mc.level==null||mc.player==null||!allowed(mc)) { stop(mc); world=null; autoRtp=config.rtp; healCommand=config.heal; return; }
-        if(world!=mc.level) { resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
+        if(world!=mc.level) { if(packing!=null&&packing.active()){packing.cancel(mc);world=mc.level;pause(mc,"World changed during shulker packing; check the placed box.");return;} resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
         if(!running||(!navigating&&targets.isEmpty())) {PickupGuard.clear();return;}
+        if(packing!=null&&packing.active()){
+            PickupGuard.clear();
+            float hp=mc.player.getHealth();
+            if(hp<=0||mc.player.isInLava()||(previousHealth>=0&&hp<previousHealth)){
+                pause(mc,"Interrupted shulker packing; check the placed box and inventory.");return;
+            }
+            previousHealth=hp;
+            if(!packing.tick(mc,ticks)){pause(mc,packing.error());return;}
+            collected=packing.packed();message=packing.detail();
+            return;
+        }
         if(mc.gui.screen()!=null) { PickupGuard.clear();release(mc); return; }
         if(mine&&!maintenance.active()&&mc.hasSingleplayerServer()&&config.targetOnly)PickupGuard.set(mc.player.getUUID(),drops);else PickupGuard.clear();
         float health=mc.player.getHealth();
@@ -766,6 +778,16 @@ public final class K2Client implements ClientModInitializer {
         return false;
     }
     private boolean updateInventory(Minecraft mc){
+        if(packing!=null){
+            collected=packing.packed();
+            if(collected>=limit)return false;
+            if(packing.needsPacking(mc)){
+                release(mc);PickupGuard.clear();pickupUntil=0;pickupGoal=null;pickupEntityPos=null;resetRoute();
+                if(!packing.tick(mc,ticks)){pause(mc,packing.error());return true;}
+                message=packing.detail();return true;
+            }
+            return false;
+        }
         if(inventoryJob==null){collected=Math.max(0,looseCount(mc)-baseline);return false;}
         if(inventoryPending)return true;
         if(ticks%5!=0)return false;
@@ -812,7 +834,7 @@ public final class K2Client implements ClientModInitializer {
         if(!player.blockPosition().equals(pickupGoal))followRoute(mc,pickupGoal,false);else stopMovement(mc);
     }
     String targetText(){return targetText;}
-    String status(){return (running?(observedBreak!=null?"Waiting for server acknowledgement":maintenance.active()?"Repairing":recovering?"Recovering":navigating?"Navigating":miningTarget!=null?"Mining":pickupUntil>0?"Collecting":explorationGoal!=null?"Exploring":"Searching"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
+    String status(){return (running?(packing!=null&&packing.active()?"Packing shulker":observedBreak!=null?"Waiting for server acknowledgement":maintenance.active()?"Repairing":recovering?"Recovering":navigating?"Navigating":miningTarget!=null?"Mining":pickupUntil>0?"Collecting":explorationGoal!=null?"Exploring":"Searching"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
     String detail(){return message;}
     boolean isAllowed(){return allowed(Minecraft.getInstance());}
     void refreshSettings(){autoRtp=config.rtp;healCommand=config.heal;config.save();}
