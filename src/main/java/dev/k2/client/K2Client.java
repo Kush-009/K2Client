@@ -88,16 +88,17 @@ public final class K2Client implements ClientModInitializer {
     private BlockPos observedBreak, activeBreak;
     private Block breakingBlock, observedBlock;
     private boolean observedTarget, activeTarget;
-    private int nextBreakTick,breakSequence=-1,ackDeadline;
+    private int nextBreakTick,breakSequence=-1,ackDeadline,inputSequence=-1,attackStarted;
+    private boolean attackOwned;
     private BreakAcknowledgements acknowledgements(Minecraft mc){return (BreakAcknowledgements)(Object)mc.level;}
     private void resetBreakDelay(){
         observedBreak=null;observedBlock=null;activeBreak=null;breakingBlock=null;
-        observedTarget=activeTarget=false;nextBreakTick=0;breakSequence=-1;ackDeadline=0;
+        observedTarget=activeTarget=false;nextBreakTick=0;breakSequence=-1;ackDeadline=0;inputSequence=-1;
     }
     private void recordObservedBreak(BlockPos pos){
         observedBreak=pos.immutable();observedBlock=breakingBlock;observedTarget=activeTarget;
         activeBreak=null;breakingBlock=null;activeTarget=false;
-        breaking=false;nextBreakTick=ticks+config.mineDelay;ackDeadline=ticks+120;stopMovement(Minecraft.getInstance());
+        releaseAttack(Minecraft.getInstance());breaking=false;nextBreakTick=ticks+config.mineDelay;ackDeadline=ticks+120;stopMovement(Minecraft.getInstance());
     }
     private boolean waitingForBreak(Minecraft mc){
         if(observedBreak==null)return false;
@@ -122,37 +123,44 @@ public final class K2Client implements ClientModInitializer {
     }
     private boolean observeActiveBreak(Minecraft mc){
         if(!breaking||activeBreak==null)return false;
+        int sequence=acknowledgements(mc).k2$currentSequence();
+        if(sequence!=inputSequence){breakSequence=sequence;inputSequence=sequence;}
         if(!mc.level.hasChunkAt(activeBreak)){
             pause(mc,"Mining target unloaded. Check the area before resuming.");return true;
         }
         if(mc.level.getBlockState(activeBreak).getBlock()!=breakingBlock){
+            if(activeTarget&&ticks-attackStarted<=2)instantBreaks++;
             recordObservedBreak(activeBreak);return true;
         }
         return false;
     }
+    // Aim and hold the vanilla attack key. Minecraft handles mining, tools and timing.
+    private void releaseAttack(Minecraft mc){
+        if(attackOwned){mc.options.keyAttack.setDown(false);attackOwned=false;}
+    }
+    private void attackInput(Minecraft mc){
+        if(!running||mc.player==null||mc.level==null||mc.gui.screen()!=null||!breaking||activeBreak==null
+                ||observedBreak!=null||recovering||maintenance.active()){
+            releaseAttack(mc);return;
+        }
+        if(!mc.level.hasChunkAt(activeBreak)||mc.level.getBlockState(activeBreak).getBlock()!=breakingBlock){
+            releaseAttack(mc);return;
+        }
+        var hit=mc.hitResult;
+        if(!(hit instanceof BlockHitResult blockHit)||hit.getType()!=HitResult.Type.BLOCK||!blockHit.getBlockPos().equals(activeBreak)){
+            releaseAttack(mc);return;
+        }
+        mc.options.keyAttack.setDown(true);attackOwned=true;
+    }
     private boolean startBreak(Minecraft mc,BlockPos pos,Direction side,boolean target){
-        activeBreak=pos.immutable();breakingBlock=mc.level.getBlockState(pos).getBlock();
-        activeTarget=target;
-        int before=acknowledgements(mc).k2$currentSequence();
-        breakSequence=-1;
-        boolean accepted=mc.gameMode.startDestroyBlock(pos,side);
-        int after=acknowledgements(mc).k2$currentSequence();
-        if(after!=before)breakSequence=after;
-        breaking=true;
-        // Vanilla may remove an instant-break block inside startDestroyBlock itself.
-        // Observe before any continue/stop call; the state is only a local prediction.
-        if(observeActiveBreak(mc)){if(target&&observedBreak!=null)instantBreaks++;return true;}
-        if(!accepted){pause(mc,"Mining action refused; check server permissions and tool.");return false;}
-        return true;
+        activeBreak=pos.immutable();breakingBlock=mc.level.getBlockState(pos).getBlock();activeTarget=target;
+        breakSequence=-1;inputSequence=acknowledgements(mc).k2$currentSequence();attackStarted=ticks;
+        breaking=true;attackInput(mc);return true;
     }
     private void continueBreak(Minecraft mc,BlockPos pos,Direction side){
         if(observeActiveBreak(mc))return;
-        if(!breaking||!pos.equals(activeBreak)){pause(mc,"Mining state changed; check the target before resuming.");return;}
-        int before=acknowledgements(mc).k2$currentSequence();
-        mc.gameMode.continueDestroyBlock(pos,side);
-        int after=acknowledgements(mc).k2$currentSequence();
-        if(after!=before)breakSequence=after;
-        observeActiveBreak(mc);
+        if(!breaking||!pos.equals(activeBreak)){pause(mc,"Mining target changed; check before resuming.");return;}
+        attackInput(mc);
     }
     private BlockPos pickupEntityPos;
 
@@ -188,6 +196,7 @@ public final class K2Client implements ClientModInitializer {
             mc.execute(() -> handle(mc, command));
             return false;
         });
+        ClientTickEvents.START_CLIENT_TICK.register(this::attackInput);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
     private boolean allowed(Minecraft mc) {
@@ -200,7 +209,7 @@ public final class K2Client implements ClientModInitializer {
     }
     private void release(Minecraft mc) {
         if (walking) { mc.options.keyUp.setDown(false); walking = false; }
-        if (breaking) { if(mc.gameMode != null) mc.gameMode.stopDestroyBlock(); breaking = false; }
+        releaseAttack(mc);breaking=false;
         activeBreak=null;breakingBlock=null;activeTarget=false;
         if(jumping){mc.options.keyJump.setDown(false);jumping=false;}
         if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
@@ -510,7 +519,7 @@ public final class K2Client implements ClientModInitializer {
             if(walking){mc.options.keyUp.setDown(false);walking=false;}
             if(jumping){mc.options.keyJump.setDown(false);jumping=false;}
             if(sprinting){mc.options.keySprint.setDown(false);sprinting=false;}
-            if(obstruction!=null){if(breaking)mc.gameMode.stopDestroyBlock();breaking=false;obstruction=null;obstructionTicks=0;}
+            if(obstruction!=null){releaseAttack(mc);breaking=false;obstruction=null;obstructionTicks=0;}
             if(!breaking&&!selectTool(mc,pos)){if(running&&!maintenance.active())pause(mc,"No suitable tool.");return;}
             aim(mc,center);
             Direction side=hit.getDirection();
@@ -523,7 +532,7 @@ public final class K2Client implements ClientModInitializer {
             if(++miningTicks>1200)pause(mc,"Mining timed out; check permissions and tool before resuming.");
             return;
         }
-        if(breaking&&obstruction==null) { mc.gameMode.stopDestroyBlock(); breaking=false; }
+        if(breaking&&obstruction==null) { releaseAttack(mc); breaking=false; }
         followRoute(mc,pos,true);
     }
     private void resetRoute(){route.clear();previousStep=null;stuckTicks=replans=0;obstruction=null;obstructionTicks=placementAttempts=nextPlacement=0;}
@@ -633,7 +642,7 @@ public final class K2Client implements ClientModInitializer {
             pause(mc,"Tunnel face is not reachable.");return false;
         }
         if(!p.equals(obstruction)||!breaking){
-            if(breaking)mc.gameMode.stopDestroyBlock();
+            releaseAttack(mc);
             if(!selectTool(mc,p)){if(running&&!maintenance.active())pause(mc,"No suitable tunnel tool.");return false;}
             obstruction=p;obstructionTicks=0;aim(mc,center);
             if(!startBreak(mc,p,hit.getDirection(),false))return false;
@@ -675,7 +684,7 @@ public final class K2Client implements ClientModInitializer {
         }
         if(step.getY()<feet.getY()&&!clearObstruction(mc,step.above(2)))return;
         if(!clearObstruction(mc,step.above())||!clearObstruction(mc,step))return;
-        if(obstruction!=null){if(breaking)mc.gameMode.stopDestroyBlock();breaking=false;obstruction=null;obstructionTicks=0;stuckTicks=0;}
+        if(obstruction!=null){releaseAttack(mc);breaking=false;obstruction=null;obstructionTicks=0;stuckTicks=0;}
         if(!floor(mc,step.below())){placeBridge(mc,feet,step);return;}
         placementAttempts=0;
         if(!mc.player.onGround()&&step.getY()<feet.getY()-1){release(mc);return;}
