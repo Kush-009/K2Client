@@ -1,4 +1,4 @@
-# K2Client 0.6.4
+# K2Client 0.6.5
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -29,3 +29,6 @@ For sand, gravel, dirt and supported bulk materials, map nearby loaded sections 
 
 ## Mining pace
 F7 > Miner > Mining delay: 10–60 ticks, default 20 (one second at 20 TPS). After a locally observed break, pause movement and wait before mining or tunneling again. If the block returns during that interval or the game refuses to start mining, pause the task rather than retrying or attempting to bypass server rules. Falling blocks can also trigger a conservative pause. This is not an authoritative server acknowledgment. Use automation only with server permission; if manual mining is denied, check claim protection, game mode and operator rules. Bulk cache remains enabled.
+
+## Instant-break tools
+The mining controller now observes block changes immediately after vanilla startDestroyBlock/continueDestroyBlock and holds the current target until the configured mining delay has elapsed. This avoids duplicate continuation and cancellation for instant-break tools and defers target counting and pickup scheduling. The local block state is not an authoritative server acknowledgment; if a block is restored or the area unloads, pause and check server permissions. Normal cooldown and bulk caching remain unchanged. Use only where automation is permitted.
