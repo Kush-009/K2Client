@@ -79,7 +79,7 @@ final class ClientMenu extends Screen {
         g.fill(left,top,left+w,top+2,0xFF819DBF);
         g.text(font,"K2 CLIENT",left+10,top+13,0xFFF2F2F3,false);
         g.text(font,tabs[tab],main,top+13,0xFFF2F2F3,false);
-        g.text(font,client.isAllowed()?"Automation available":"Server approval required",main,top+25,0xFF9CA5B1,false);
+        g.text(font,client.isAllowed()?"Automation available":"Join a world first",main,top+25,0xFF9CA5B1,false);
         if(tab==0){g.text(font,"Block registry IDs",main,top+36,0xFFB9BDC6,false);g.text(font,"Mining limit (blank = unlimited)",main,top+71,0xFFB9BDC6,false);}
         if(tab==1)g.text(font,"Destination  /  X Y Z",main,top+36,0xFFB9BDC6,false);
         if(tab==2)g.text(font,"Server heal command",main,top+93,0xFFB9BDC6,false);
