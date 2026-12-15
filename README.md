@@ -1,4 +1,4 @@
-# K2Client 0.6.5
+# K2Client 0.6.6
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -32,3 +32,6 @@ F7 > Miner > Mining delay: 10–60 ticks, default 20 (one second at 20 TPS). Aft
 
 ## Instant-break tools
 The mining controller now observes block changes immediately after vanilla startDestroyBlock/continueDestroyBlock and holds the current target until the configured mining delay has elapsed. This avoids duplicate continuation and cancellation for instant-break tools and defers target counting and pickup scheduling. The local block state is not an authoritative server acknowledgment; if a block is restored or the area unloads, pause and check server permissions. Normal cooldown and bulk caching remain unchanged. Use only where automation is permitted.
+
+## Server-confirmed mining
+The mining controller observes vanilla prediction sequence numbers and waits until the server acknowledges the relevant sequence and vanilla reconciliation has completed. It also retains the configured mining cooldown. Restored blocks, missing acknowledgement, or an unloaded target cause a pause rather than automatic retries. Acknowledgement alone does not mean a break was accepted; the reconciled block must also differ from the original. The new mixin is read-only and does not alter server packets or mining speed rules. Test in-game on a permitted server.
