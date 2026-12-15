@@ -32,6 +32,25 @@ public final class K2Client implements ClientModInitializer {
     final ClientSettings config = ClientSettings.load();
     private KeyMapping menuKey;
     private final ToolMaintenance maintenance=new ToolMaintenance();
+    final AiPlanner ai=new AiPlanner();
+    private int aiEpoch,instantBreaks,aiNextCheck;
+    private AiPlanner.Strategy aiStrategy(){
+        var d=ai.decision();
+        return config.aiEnabled&&d!=null&&d.epoch()==aiEpoch?d.strategy():AiPlanner.Strategy.NEAREST;
+    }
+    private void resetAiTask(){aiEpoch++;instantBreaks=0;aiNextCheck=0;}
+    private void planMining(Minecraft mc){
+        if(!config.aiEnabled||!mine||navigating||!bulkMining||patch.isEmpty()||ticks<aiNextCheck)return;
+        aiNextCheck=ticks+200;
+        // Send only aggregate gameplay counts; no names, server addresses, coordinates or chat.
+        String summary="mapped blocks="+patch.size()+", skipped="+skipped.size()+", collected="+collected
+            +", remaining="+(limit==0?"unlimited":Math.max(0,limit-collected))+", instant breaks="+instantBreaks
+            +", blocks since collection="+blocksSincePickup+", health="+(int)mc.player.getHealth()
+            +", waiting for acknowledgement="+(observedBreak!=null)+", recovery="+recovering
+            +", mining delay ticks="+config.mineDelay;
+        ai.request(aiEpoch,config.aiModel,summary);
+    }
+    String aiStatus(){return config.aiEnabled?ai.status():"Offline / disabled";}
     private int lastToolSlot=-1;
     private Item lastToolItem;
     private final Deque<BlockPos> route = new ArrayDeque<>();
@@ -122,7 +141,7 @@ public final class K2Client implements ClientModInitializer {
         breaking=true;
         // Vanilla may remove an instant-break block inside startDestroyBlock itself.
         // Observe before any continue/stop call; the state is only a local prediction.
-        if(observeActiveBreak(mc))return true;
+        if(observeActiveBreak(mc)){if(target&&observedBreak!=null)instantBreaks++;return true;}
         if(!accepted){pause(mc,"Mining action refused; check server permissions and tool.");return false;}
         return true;
     }
@@ -164,7 +183,7 @@ public final class K2Client implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             if (!message.startsWith("#")) return true;
             String command = message.substring(1).strip();
-            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|help)(\\s.*)?")) return true;
+            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|ai|help)(\\s.*)?")) return true;
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> handle(mc, command));
             return false;
@@ -188,7 +207,7 @@ public final class K2Client implements ClientModInitializer {
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
     }
     private void stop(Minecraft mc) {
-        maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
+        resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
         PickupGuard.clear();jobEpoch++;if(inventoryJob!=null)inventoryJob.cancel();inventoryJob=null;inventoryPending=false;
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
@@ -206,12 +225,17 @@ public final class K2Client implements ClientModInitializer {
             tell(mc,"#safehome <name|number|off> | #homecmd <command with {home}> | #rtp on/off | #healcmd <command>");
             tell(mc,"#goto x y z | #pause | #resume | #stop | #status | F7 settings");
             tell(mc,"#repair on/off | #shopcmd <local command> | F7 > Tools");
+            tell(mc,"#ai on/off/status | F7 > AI | optional local API key");
             return;
         }
         if(cmd.equals("stop")) { stop(mc); tell(mc,"Stopped."); return; }
         if(cmd.equals("safehome")){if(arg.isBlank()){tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
             if(!arg.equalsIgnoreCase("off")&&!arg.matches("[A-Za-z0-9_.-]{1,40}")){tell(mc,"Use a simple home name or number.");return;}
             config.safeHome=arg.equalsIgnoreCase("off")?"":arg;config.save();tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
+        if(cmd.equals("ai")){
+            if(arg.equalsIgnoreCase("on")||arg.equalsIgnoreCase("off")){config.aiEnabled=arg.equalsIgnoreCase("on");resetAiTask();config.save();}
+            tell(mc,"AI: "+aiStatus()+" | reserved "+ai.reserved()+" / "+AiPlanner.CAP+" tokens");return;
+        }
         if(cmd.equals("repair")){if(!arg.equalsIgnoreCase("on")&&!arg.equalsIgnoreCase("off")){tell(mc,"Auto repair: "+config.repair+" | #repair on/off");return;}
             config.repair=arg.equalsIgnoreCase("on");config.save();if(!config.repair&&maintenance.active())pause(mc,"Auto repair disabled.");tell(mc,"Auto repair: "+config.repair);return;}
         if(cmd.equals("shopcmd")){if(arg.isBlank()){tell(mc,"Shop command: /"+config.shopCommand);return;}
@@ -263,7 +287,7 @@ public final class K2Client implements ClientModInitializer {
                 } catch(NumberFormatException e){tell(mc,"Invalid coordinates.");}
             }
             case "pause" -> pause(mc,"Paused.");
-            case "resume" -> { if(!targets.isEmpty()||navigating) { running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
+            case "resume" -> { if(!targets.isEmpty()||navigating) { resetAiTask();running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
             case "status" -> tell(mc,"Running="+running+", mine="+mine+", targets="+targets.keySet()+", RTP="+autoRtp+", recovering="+recovering);
             case "rtp" -> { if(!arg.equals("on")&&!arg.equals("off")) { tell(mc,"Use #rtp on/off"); return; } autoRtp=arg.equals("on"); config.rtp=autoRtp;config.save(); tell(mc,"RTP "+autoRtp+" (local server plugin required)"); }
             case "healcmd" -> { healCommand=arg.equals("off")?"":arg.replaceFirst("^/",""); config.heal=healCommand;config.save(); tell(mc,"Recovery command configured."); }
@@ -291,7 +315,7 @@ public final class K2Client implements ClientModInitializer {
         ticks++;
         while(menuKey.consumeClick()) { if(mc.gui.screen()==null){release(mc);mc.gui.setScreen(new ClientMenu(this));} }
         if(mc.level==null||mc.player==null||!allowed(mc)) { stop(mc); world=null; autoRtp=config.rtp; healCommand=config.heal; return; }
-        if(world!=mc.level) { maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
+        if(world!=mc.level) { resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
         if(!running||(!navigating&&targets.isEmpty())) {PickupGuard.clear();return;}
         if(mc.gui.screen()!=null) { PickupGuard.clear();release(mc); return; }
         if(mine&&!maintenance.active()&&mc.hasSingleplayerServer()&&config.targetOnly)PickupGuard.set(mc.player.getUUID(),drops);else PickupGuard.clear();
@@ -319,6 +343,7 @@ public final class K2Client implements ClientModInitializer {
             else if(!maintenance.reason().equals(message))tell(mc,maintenance.reason());
             return;
         }
+        planMining(mc);
         if(observedBreak!=null&&waitingForBreak(mc))return;
         if(observeActiveBreak(mc))return;
         if(mine&&!navigating){if(updateInventory(mc))return;
@@ -416,11 +441,15 @@ public final class K2Client implements ClientModInitializer {
             .sorted(Comparator.comparingDouble((BlockPos p)->eyes.distanceToSqr(Vec3.atCenterOf(p))).thenComparing(Comparator.comparingInt((BlockPos p)->p.getY()).reversed()))
             .limit(64).toList();
         BlockPos chosen=null;
+        boolean preferTop=aiStrategy()==AiPlanner.Strategy.TOP_FIRST;
         for(BlockPos p:ordered){
             Vec3 center=Vec3.atCenterOf(p);
             if(eyes.distanceTo(center)>4)break;
             var hit=mc.level.clip(new ClipContext(eyes,center,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
-            if(hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(p)){chosen=p;break;}
+            if(hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(p)){
+                if(chosen==null||p.getY()>chosen.getY())chosen=p;
+                if(!preferTop)break;
+            }
         }
         if(chosen==null&&!ordered.isEmpty())chosen=ordered.getFirst();
         if(chosen==null)return false;
@@ -458,7 +487,7 @@ public final class K2Client implements ClientModInitializer {
         targetAttempted=false;release(mc);miningTarget=null;resetRoute();
         if(bulkMining){
             patch.remove(pos);refreshPatch(mc,pos);
-            if(config.collect&&(blocksSincePickup>=PICKUP_BATCH||(limit>0&&limit-collected<=blocksSincePickup)||patch.isEmpty())){startPickup(mc);return;}
+            if(config.collect&&(blocksSincePickup>=(aiStrategy()==AiPlanner.Strategy.COLLECT_SOON?4:PICKUP_BATCH)||(limit>0&&limit-collected<=blocksSincePickup)||patch.isEmpty())){startPickup(mc);return;}
             if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null){
                 if(config.collect&&blocksSincePickup>0)startPickup(mc);else finishScan(mc);
             }
