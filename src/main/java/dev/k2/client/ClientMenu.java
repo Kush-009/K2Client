@@ -20,7 +20,7 @@ final class ClientMenu extends Screen {
     private final String[] tabs={"Miner","Navigation","Recovery","Settings","Storage","Tools","AI"};
     ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
     @Override protected void init(){
-        w=Math.min(420,width-12);h=Math.min(228,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
+        w=Math.min(420,width-12);h=Math.min(244,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
         input=null;quantity=null;homeCommand=null;apiKey=null;
         int panelW=w-112;
         for(int i=0;i<tabs.length;i++){final int n=i;button(left+8,top+35+i*24,82,(tab==i?"> ":"")+tabs[i],()->{capture();tab=n;rebuildWidgets();});}
@@ -35,6 +35,7 @@ final class ClientMenu extends Screen {
             button(main+panelW/3,top+134,panelW/3-3,"Resume",()->run("resume"));
             button(main+2*panelW/3,top+134,panelW/3,"Stop",()->run("stop"));
             button(main,top+158,panelW,"Mining delay: "+client.config.mineDelay+" ticks",()->{capture();client.config.mineDelay=client.config.mineDelay>=60?10:Math.min(60,client.config.mineDelay+10);client.refreshSettings();rebuildWidgets();});
+            toggle(main,top+178,panelW,"Sand sweep (vanilla)",()->client.config.surfaceSweep,v->client.config.surfaceSweep=v);
         }else if(tab==1){
             input=box(main,top+47,panelW,"","Coordinates: x y z");
             button(main,top+72,panelW,"Navigate",()->run("goto "+input.getValue()));
