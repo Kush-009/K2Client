@@ -1,4 +1,4 @@
-# K2Client 0.8.1
+# K2Client 0.8.2
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -49,3 +49,6 @@ Mining aims at each validated face and holds the normal attack key. No direct st
 
 ## Sand surface mining and drop sweeps (0.8.1)
 Sand and red sand jobs prefer a single exposed layer with solid support and mine neighboring faces via the normal held attack input. The route can step into a cleared one-block-deep area without digging directly under the player. Server acknowledgements and configured mining delay remain in force. Drop collection scans 16 blocks around the player, follows walkable routes without tunneling or bridging, approaches the actual item position, and waits briefly for delayed drops. Unreachable items are skipped with a notice; a sweep is bounded to 30 seconds. Empty shulker detection counts individual boxes in server-supported stacks in the main inventory/hotbar. Packing places a real box and verifies that exactly one was consumed from the stack. No assumption that a server accepts custom stacks or placement; refusal pauses the job. In-game testing is required.
+
+## Sand sweep and movement (0.8.2)
+F7 > Miner > Sand sweep (vanilla): enabled by default, skips the optional fixed post-break delay for sand/red sand only. All breaking still goes through Minecraft's held attack input, with one target at a time, reconciled server acknowledgement and stop-on-restoration behavior. Switch sweep off if the server requires the configured extra delay. Use only where automation is permitted. Scan more loaded sections before choosing a sand area; rank 8x8 exposed patches by sand density, deeper sand, sandstone exposure and distance, then finish nearby targets before choosing another area. Sand routes use walkable terrain rather than digging through sandstone or bridging. Mining and walking use bounded camera turns, centered waypoints and temporary blocked-node avoidance for edges. Pickup routes use the same walking controller. Multiplayer runtime performance is untested.
