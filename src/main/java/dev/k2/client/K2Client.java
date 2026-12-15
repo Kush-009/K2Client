@@ -96,11 +96,7 @@ public final class K2Client implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
     private boolean allowed(Minecraft mc) {
-        if (mc.hasSingleplayerServer()) return true;
-        var server = mc.getCurrentServer();
-        if(server!=null&&server.ip.matches("(?i)(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?"))return true;
-        // Remote servers explicitly opt players in via a server-controlled scoreboard team.
-        return mc.player!=null&&mc.player.getTeam()!=null&&"k2_automation".equals(mc.player.getTeam().getName());
+        return mc.level != null && mc.player != null;
     }
     private void tell(Minecraft mc,String message) {
         message=message==null?"":message;
@@ -145,7 +141,7 @@ public final class K2Client implements ClientModInitializer {
             config.shopCommand=arg.equalsIgnoreCase("off")?"":arg.replaceFirst("^/","");config.save();tell(mc,"Local shop command saved.");return;}
         if(cmd.equals("homecmd")){if(arg.isBlank()){tell(mc,"Home command: /"+config.homeCommand);return;}
             config.homeCommand=arg.replaceFirst("^/","");config.save();tell(mc,"Home command saved.");return;}
-        if(!allowed(mc)||mc.level==null||mc.player==null) { tell(mc,"Remote automation requires server operator approval (team k2_automation)."); return; }
+        if(!allowed(mc)||mc.level==null||mc.player==null) { tell(mc,"Join a world before starting automation."); return; }
         switch(cmd) {
             case "find","mine" -> {
                 if(arg.isBlank()) { tell(mc,"Enter block IDs."); return; }
