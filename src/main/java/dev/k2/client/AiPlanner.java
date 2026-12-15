@@ -48,10 +48,37 @@ final class AiPlanner {
     long reserved(){return reserved;}
     Decision decision(){return decision;}
     static boolean validModel(String m){return Arrays.asList(MODELS).contains(m);}
+    private static final Path KEY_FILE=CONFIG.resolve("k2client-ai.key");
     private String key() throws Exception{
+        if(Files.isRegularFile(KEY_FILE)&&Files.size(KEY_FILE)<=8192){
+            String saved=Files.readString(KEY_FILE).strip();
+            if(!saved.isBlank())return saved;
+        }
         String k=System.getenv("K2_AI_API_KEY");
-        if(k==null||k.isBlank()){Path p=CONFIG.resolve("k2client-ai.key");if(Files.isRegularFile(p)&&Files.size(p)<=8192)k=Files.readString(p).strip();}
         return k==null?"":k.strip();
+    }
+    boolean hasKey(){
+        try{return !key().isBlank();}catch(Exception e){return false;}
+    }
+    String saveKey(String input){
+        String value=input.strip();
+        if(value.isEmpty()||value.length()>8192||!value.chars().allMatch(c->c>=33&&c<=126))
+            return "Enter a valid API key.";
+        try{
+            Files.createDirectories(CONFIG);
+            Path tmp=Files.createTempFile(CONFIG,"k2-key-",".tmp");
+            try{
+                Files.writeString(tmp,value,StandardCharsets.UTF_8);
+                Files.move(tmp,KEY_FILE,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            }finally{Files.deleteIfExists(tmp);}
+            return "API key saved locally.";
+        }catch(Exception e){return "Could not save API key.";}
+    }
+    String clearKey(){
+        try{
+            Files.deleteIfExists(KEY_FILE);
+            return hasKey()?"Local key removed; environment key active.":"Local API key removed.";
+        }catch(Exception e){return "Could not remove API key.";}
     }
     private void load() throws Exception{
         if(ledgerFailed)throw new IllegalStateException("Ledger unavailable");
