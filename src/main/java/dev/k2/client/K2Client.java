@@ -58,7 +58,15 @@ public final class K2Client implements ClientModInitializer {
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private BlockPos origin, nearest, miningTarget;
     private Object world;
-    private int x,y,z,minY,maxY,ticks,nextAction,attempts,approachTicks,miningTicks;
+    private int minY,maxY,ticks,nextAction,attempts,approachTicks,miningTicks;
+    private final PriorityQueue<ScanCell> scanCells=new PriorityQueue<>(Comparator.comparingLong(ScanCell::distance));
+    private ScanCell scanCell;
+    private int cellX,cellY,cellZ,scanTotal,scanDone;
+    private record ScanCell(int x0,int x1,int y0,int y1,int z0,int z1,long distance){}
+    private static long axisDistance(int p,int lo,int hi){long n=p<lo?lo-p:p>hi?p-hi:0;return n*n;}
+    private static long cellDistance(BlockPos p,int x0,int x1,int y0,int y1,int z0,int z1){
+        return axisDistance(p.getX(),x0,x1)+axisDistance(p.getY(),y0,y1)+axisDistance(p.getZ(),z0,z1);
+    }
     private long best;
     private boolean running, autoRtp, recovering, mine, walking, breaking;
     private float previousHealth = -1;
@@ -90,7 +98,9 @@ public final class K2Client implements ClientModInitializer {
     private boolean allowed(Minecraft mc) {
         if (mc.hasSingleplayerServer()) return true;
         var server = mc.getCurrentServer();
-        return server != null && server.ip.matches("(?i)(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?");
+        if(server!=null&&server.ip.matches("(?i)(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?"))return true;
+        // Remote servers explicitly opt players in via a server-controlled scoreboard team.
+        return mc.player!=null&&mc.player.getTeam()!=null&&"k2_automation".equals(mc.player.getTeam().getName());
     }
     private void tell(Minecraft mc,String message) {
         message=message==null?"":message;
@@ -110,7 +120,7 @@ public final class K2Client implements ClientModInitializer {
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
         explorationGoal=null;visitedFrontiers.clear();explorationCount=0;obstruction=null;
-        origin = nearest = miningTarget = null; previousHealth = -1; attempts = 0; nextAction = 0;
+        origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
         maintenance.cancel(mc);release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
@@ -135,7 +145,7 @@ public final class K2Client implements ClientModInitializer {
             config.shopCommand=arg.equalsIgnoreCase("off")?"":arg.replaceFirst("^/","");config.save();tell(mc,"Local shop command saved.");return;}
         if(cmd.equals("homecmd")){if(arg.isBlank()){tell(mc,"Home command: /"+config.homeCommand);return;}
             config.homeCommand=arg.replaceFirst("^/","");config.save();tell(mc,"Home command saved.");return;}
-        if(!allowed(mc)||mc.level==null||mc.player==null) { tell(mc,"Available only in local test worlds and localhost servers."); return; }
+        if(!allowed(mc)||mc.level==null||mc.player==null) { tell(mc,"Remote automation requires server operator approval (team k2_automation)."); return; }
         switch(cmd) {
             case "find","mine" -> {
                 if(arg.isBlank()) { tell(mc,"Enter block IDs."); return; }
@@ -188,7 +198,19 @@ public final class K2Client implements ClientModInitializer {
     private void begin(Minecraft mc) {
         release(mc); resetRoute(); explorationGoal=null; radius=config.radius;scanBudget=config.budget; origin=mc.player.blockPosition(); nearest=miningTarget=null; best=Long.MAX_VALUE;
         minY=mc.level.getMinY(); maxY=minY+mc.level.getHeight()-1;
-        x=origin.getX()-radius; z=origin.getZ()-radius; y=minY;
+        scanCells.clear();scanCell=null;scanDone=0;
+        int loX=origin.getX()-radius,hiX=origin.getX()+radius,loZ=origin.getZ()-radius,hiZ=origin.getZ()+radius;
+        for(int cx=Math.floorDiv(loX,16);cx<=Math.floorDiv(hiX,16);cx++){
+            int x0=Math.max(loX,cx*16),x1=Math.min(hiX,cx*16+15);
+            for(int cz=Math.floorDiv(loZ,16);cz<=Math.floorDiv(hiZ,16);cz++){
+                int z0=Math.max(loZ,cz*16),z1=Math.min(hiZ,cz*16+15);
+                for(int cy=Math.floorDiv(minY,16);cy<=Math.floorDiv(maxY,16);cy++){
+                    int y0=Math.max(minY,cy*16),y1=Math.min(maxY,cy*16+15);
+                    scanCells.add(new ScanCell(x0,x1,y0,y1,z0,z1,cellDistance(origin,x0,x1,y0,y1,z0,z1)));
+                }
+            }
+        }
+        scanTotal=scanCells.size();message="Searching nearby blocks...";
     }
     private void tick(Minecraft mc) {
         ticks++;
@@ -244,24 +266,45 @@ public final class K2Client implements ClientModInitializer {
         }
         if(miningTarget!=null) { mineTick(mc); return; }
         if(origin==null) begin(mc);
-        for(int i=0;i<scanBudget;i++) {
-            cursor.set(x,y,z);
-            if(mc.level.hasChunkAt(cursor)&&wanted.contains(mc.level.getBlockState(cursor).getBlock())) {
-                long dx=x-origin.getX(),dy=y-origin.getY(),dz=z-origin.getZ(),d=dx*dx+dy*dy+dz*dz;
-                if(d<best) { best=d; nearest=cursor.immutable(); }
+        scanTick(mc);
+    }
+    private void scanTick(Minecraft mc){
+        int budget=scanBudget;
+        while(budget>0){
+            if(scanCell==null){
+                if(scanCells.isEmpty()||(nearest!=null&&scanCells.peek().distance()>best)){
+                    finishScan(mc);return;
+                }
+                scanCell=scanCells.poll();
+                cellX=scanCell.x0();cellY=scanCell.y0();cellZ=scanCell.z0();
+                cursor.set(cellX,cellY,cellZ);
+                if(!mc.level.hasChunkAt(cursor)){scanCell=null;scanDone++;budget--;continue;}
             }
-            if(++y>maxY) { y=minY; if(++z>origin.getZ()+radius) { z=origin.getZ()-radius; x++; } }
-            if(x>origin.getX()+radius) {
-                if(nearest!=null) {
-                    tell(mc,"Found "+nearest.getX()+", "+nearest.getY()+", "+nearest.getZ());
-                    if(mine) { miningTarget=nearest;targetAttempted=false; approachTicks=miningTicks=0; }
-                    else running=false;
-                 } else if(autoRtp&&attempts<10) { tell(mc,"No matches; requesting local RTP."); teleport(mc); }
-                else if(config.explore&&mine) startExploration(mc);
-                else pause(mc,"No matches in loaded search area.");
-                return;
+            cursor.set(cellX,cellY,cellZ);budget--;
+            var state=mc.level.getBlockState(cursor);
+            if(wanted.contains(state.getBlock())&&(!mine||state.getDestroySpeed(mc.level,cursor)>=0)){
+                long dx=cellX-origin.getX(),dy=cellY-origin.getY(),dz=cellZ-origin.getZ(),dist=dx*dx+dy*dy+dz*dz;
+                if(dist<best){best=dist;nearest=cursor.immutable();}
+                // A directly reachable match can start immediately; don't scan the entire volume.
+                if(dist<=9&&reachable(mc,mc.player.blockPosition(),cursor)){nearest=cursor.immutable();finishScan(mc);return;}
             }
+            if(++cellY>scanCell.y1()){
+                cellY=scanCell.y0();
+                if(++cellZ>scanCell.z1()){cellZ=scanCell.z0();cellX++;}
+            }
+            if(cellX>scanCell.x1()){scanCell=null;scanDone++;}
         }
+        message="Searching "+scanDone+"/"+scanTotal+" sections"+(nearest!=null?" | match found":"");
+    }
+    private void finishScan(Minecraft mc){
+        scanCells.clear();scanCell=null;
+        if(nearest!=null){
+            tell(mc,"Found "+nearest.getX()+", "+nearest.getY()+", "+nearest.getZ());
+            if(mine){miningTarget=nearest;targetAttempted=false;approachTicks=miningTicks=0;}
+            else running=false;
+        }else if(autoRtp&&attempts<10){tell(mc,"No matches; requesting RTP.");teleport(mc);}
+        else if(config.explore&&mine)startExploration(mc);
+        else pause(mc,"No matches in loaded search area.");
     }
     private void aim(Minecraft mc,Vec3 point) {
         Vec3 delta=point.subtract(mc.player.getEyePosition());
@@ -566,7 +609,7 @@ public final class K2Client implements ClientModInitializer {
         if(!player.blockPosition().equals(pickupGoal))followRoute(mc,pickupGoal,false);else stopMovement(mc);
     }
     String targetText(){return targetText;}
-    String status(){return (running?(maintenance.active()?"Repairing":recovering?"Recovering":navigating?"Navigating":"Running"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
+    String status(){return (running?(maintenance.active()?"Repairing":recovering?"Recovering":navigating?"Navigating":miningTarget!=null?"Mining":pickupUntil>0?"Collecting":explorationGoal!=null?"Exploring":"Searching"):"Idle")+"  /  "+collected+(limit>0?"/"+limit:"")+" items";}
     String detail(){return message;}
     boolean isAllowed(){return allowed(Minecraft.getInstance());}
     void refreshSettings(){autoRtp=config.rtp;healCommand=config.heal;config.save();}
