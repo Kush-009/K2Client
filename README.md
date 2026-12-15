@@ -1,4 +1,4 @@
-# K2Client 0.8.0
+# K2Client 0.8.1
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -46,3 +46,6 @@ F7 > AI > API key: paste your own gateway key into the masked field and press Sa
 
 ## Vanilla held-attack and shulker packing (0.8.0)
 Mining aims at each validated face and holds the normal attack key. No direct start/continue/stop destroy calls. The key releases when the crosshair no longer matches, during menus, repairs, movement and server reconciliation. Configured cooldowns and rejection checks remain enabled. Shulker jobs use actual boxes, placement, normal container quick-move, closing, breaking and recovering the box. Empty boxes are required at job start; use open level ground and servers that permit automation and ordinary shulker placement. If a server refuses an interaction, a box is missing, or a transaction is interrupted, the task pauses; check the placed box and inventory manually. Partial stacks mixed with pre-existing stock may require manual handling. Strict pickup filtering and bulk slot reservation remain integrated-world-only. In-game testing is required.
+
+## Sand surface mining and drop sweeps (0.8.1)
+Sand and red sand jobs prefer a single exposed layer with solid support and mine neighboring faces via the normal held attack input. The route can step into a cleared one-block-deep area without digging directly under the player. Server acknowledgements and configured mining delay remain in force. Drop collection scans 16 blocks around the player, follows walkable routes without tunneling or bridging, approaches the actual item position, and waits briefly for delayed drops. Unreachable items are skipped with a notice; a sweep is bounded to 30 seconds. Empty shulker detection counts individual boxes in server-supported stacks in the main inventory/hotbar. Packing places a real box and verifies that exactly one was consumed from the stack. No assumption that a server accepts custom stacks or placement; refusal pauses the job. In-game testing is required.
