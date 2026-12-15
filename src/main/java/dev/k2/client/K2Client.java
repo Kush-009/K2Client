@@ -61,11 +61,11 @@ public final class K2Client implements ClientModInitializer {
     private int minY,maxY,ticks,nextAction,attempts,approachTicks,miningTicks;
     private final PriorityQueue<ScanCell> scanCells=new PriorityQueue<>(Comparator.comparingLong(ScanCell::distance));
     private ScanCell scanCell;
-    private static final int PATCH_MAX=4096,PATCH_MIN=96,PICKUP_BATCH=8;
+    private static final int PATCH_MAX=4096,PATCH_MIN=256,PICKUP_BATCH=8;
     private final Set<BlockPos> patch=new HashSet<>();
     private final Set<BlockPos> skipped=new HashSet<>();
     private int patchStartSections,blocksSincePickup;
-    private boolean bulkMining;
+    private boolean bulkMining,patchReady;
     private BlockPos pickupEntityPos;
 
     private int cellX,cellY,cellZ,scanTotal,scanDone;
@@ -123,7 +123,7 @@ public final class K2Client implements ClientModInitializer {
         drops.clear();collected=baseline=0;pickupUntil=0;pickupGoal=null;targetAttempted=false;
         route.clear(); navigating=false; destination=null; mined=limit=0;
         explorationGoal=null;visitedFrontiers.clear();explorationCount=0;obstruction=null;
-        origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;patch.clear();skipped.clear();blocksSincePickup=0;bulkMining=false;pickupEntityPos=null;previousHealth = -1; attempts = 0; nextAction = 0;
+        origin = nearest = miningTarget = null; scanCells.clear();scanCell=null;scanDone=scanTotal=0;patch.clear();skipped.clear();blocksSincePickup=0;bulkMining=false;patchReady=false;pickupEntityPos=null;previousHealth = -1; attempts = 0; nextAction = 0;
     }
     private void pause(Minecraft mc,String reason) {
         maintenance.cancel(mc);release(mc); PickupGuard.clear();running = false; miningTarget = null; explorationGoal=null;pickupUntil=0;pickupGoal=null; resetRoute(); tell(mc,reason);
@@ -215,7 +215,7 @@ public final class K2Client implements ClientModInitializer {
                 }
             }
         }
-        scanTotal=scanCells.size();patchStartSections=0;message=bulkMining?"Mapping mining area...":"Searching nearby blocks...";
+        scanTotal=scanCells.size();patchStartSections=0;patchReady=false;message=bulkMining?"Mapping mining area...":"Searching nearby blocks...";
     }
     private void tick(Minecraft mc) {
         ticks++;
@@ -271,7 +271,8 @@ public final class K2Client implements ClientModInitializer {
         }
         if(miningTarget!=null) { mineTick(mc); return; }
         if(origin==null) begin(mc);
-        if(bulkMining&&!patch.isEmpty()&&choosePatchTarget(mc))return;
+        if(bulkMining&&patchReady&&!patch.isEmpty()&&choosePatchTarget(mc))return;
+        if(bulkMining&&patch.isEmpty())patchReady=false;
         scanTick(mc);
     }
     private void scanTick(Minecraft mc){
@@ -299,9 +300,10 @@ public final class K2Client implements ClientModInitializer {
                 if(++cellZ>scanCell.z1()){cellZ=scanCell.z0();cellX++;}
             }
             if(cellX>scanCell.x1()){scanCell=null;scanDone++;}
-            if(bulkMining&&(patch.size()>=PATCH_MIN||(patch.size()>0&&scanDone-patchStartSections>=12))){
-                patchStartSections=scanDone;
+            if(bulkMining&&((patch.size()>=PATCH_MIN&&scanDone-patchStartSections>=4)||(!patch.isEmpty()&&scanDone-patchStartSections>=12)||patch.size()>=PATCH_MAX)){
+                patchStartSections=scanDone;patchReady=true;
                 if(choosePatchTarget(mc))return;
+                patchReady=false;
             }
         }
         message=(bulkMining?"Mapping ":"Searching ")+scanDone+"/"+scanTotal+" sections"+(bulkMining?" | "+patch.size()+" cached":nearest!=null?" | match found":"");
@@ -350,7 +352,7 @@ public final class K2Client implements ClientModInitializer {
         }
         if(chosen==null&&!ordered.isEmpty())chosen=ordered.getFirst();
         if(chosen==null)return false;
-        miningTarget=chosen;targetAttempted=false;miningTicks=approachTicks=0;
+        patchReady=true;miningTarget=chosen;targetAttempted=false;miningTicks=approachTicks=0;
         resetRoute();message="Mining patch | "+patch.size()+" blocks mapped";
         return true;
     }
@@ -368,7 +370,7 @@ public final class K2Client implements ClientModInitializer {
     private void afterPickup(Minecraft mc){
         release(mc);resetRoute();pickupUntil=0;pickupGoal=null;pickupEntityPos=null;
         if(!bulkMining)begin(mc);
-        else if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null)begin(mc);
+        else if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null)finishScan(mc);
     }
     private void skipPatchTarget(Minecraft mc,String why){
         if(miningTarget!=null){skipped.add(miningTarget);patch.remove(miningTarget);}
@@ -388,7 +390,7 @@ public final class K2Client implements ClientModInitializer {
                 patch.remove(pos);refreshPatch(mc,pos);
                 if(config.collect&&(blocksSincePickup>=PICKUP_BATCH||(limit>0&&limit-collected<=blocksSincePickup)||patch.isEmpty())){startPickup(mc);return;}
                 if(!choosePatchTarget(mc)&&scanCells.isEmpty()&&scanCell==null){
-                    if(config.collect&&blocksSincePickup>0)startPickup(mc);else begin(mc);
+                    if(config.collect&&blocksSincePickup>0)startPickup(mc);else finishScan(mc);
                 }
                 return;
             }
