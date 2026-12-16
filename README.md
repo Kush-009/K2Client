@@ -1,4 +1,4 @@
-# K2Client 0.8.2
+# K2Client 0.9.0
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -52,3 +52,6 @@ Sand and red sand jobs prefer a single exposed layer with solid support and mine
 
 ## Sand sweep and movement (0.8.2)
 F7 > Miner > Sand sweep (vanilla): enabled by default, skips the optional fixed post-break delay for sand/red sand only. All breaking still goes through Minecraft's held attack input, with one target at a time, reconciled server acknowledgement and stop-on-restoration behavior. Switch sweep off if the server requires the configured extra delay. Use only where automation is permitted. Scan more loaded sections before choosing a sand area; rank 8x8 exposed patches by sand density, deeper sand, sandstone exposure and distance, then finish nearby targets before choosing another area. Sand routes use walkable terrain rather than digging through sandstone or bridging. Mining and walking use bounded camera turns, centered waypoints and temporary blocked-node avoidance for edges. Pickup routes use the same walking controller. Multiplayer runtime performance is untested.
+
+## Area sweep (0.9.0)
+Sand sweep prioritizes reachable faces by camera angle, distance and adjacency to the last confirmed break. It considers nearby vertical surfaces, chooses supported walking steps independently of the mining camera, and uses ordinary movement keys. Acknowledgement and protection checks remain enabled: the client releases attack until the previous break is reconciled, and may still pause on falling blocks, lag or refused actions. Sand collection batches are increased to 24 with a bounded pickup route; edge waypoint tolerance is relaxed and adjacent pickup approaches are considered. Multiplayer shulker packing waits for inventory/container synchronization within the existing timeout without repeating interactions. Verify behavior on a permitted server; the new movement and packing have not yet been tested in-game.
