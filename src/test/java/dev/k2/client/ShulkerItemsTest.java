@@ -5,6 +5,7 @@ import java.util.List;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,8 +20,17 @@ public final class ShulkerItemsTest {
         Bootstrap.bootStrap();
         ItemStack[] slots=new ItemStack[37];
         Arrays.fill(slots,ItemStack.EMPTY);
-        var job=new ShulkerPacking(Items.SAND,0,2,3456);
         var registry=BuiltInRegistries.ITEM;
+        // This isolated test JVM does not load world data packs. Supply the test
+        // stacks with the sizes normally installed on world join.
+        registry.listElements().forEach(holder->{
+            String id=registry.getKey(holder.value()).toString();
+            if(!holder.areComponentsBound()){
+                int stackSize=id.endsWith("shulker_box")?1:64;
+                holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE,stackSize).build());
+            }
+        });
+        var job=new ShulkerPacking(Items.SAND,0,2,3456);
         var blueItem=registry.getValue(Identifier.fromNamespaceAndPath("minecraft","blue_shulker_box"));
         var redItem=registry.getValue(Identifier.fromNamespaceAndPath("minecraft","red_shulker_box"));
         assert blueItem!=null&&redItem!=null&&blueItem!=redItem;
