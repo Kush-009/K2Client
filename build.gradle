@@ -51,3 +51,11 @@ tasks.register('aiBudgetTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn aiBudgetTest
+
+ tasks.register('restorationRecoveryTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.RestorationRecoveryTest'
+    enableAssertions = true
+}
+check.dependsOn restorationRecoveryTest
