@@ -59,3 +59,19 @@ check.dependsOn aiBudgetTest
     enableAssertions = true
 }
 check.dependsOn restorationRecoveryTest
+
+tasks.register('pearlPlanTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.PearlPlanTest'
+    enableAssertions = true
+}
+check.dependsOn pearlPlanTest
+
+tasks.register('returnWatchTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.ReturnWatchTest'
+    enableAssertions = true
+}
+check.dependsOn returnWatchTest

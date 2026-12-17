@@ -16,11 +16,13 @@ final class ClientMenu extends Screen {
     private boolean keyConfigured;
     private int unit=0;
     private final String[] units={"item","stack","shulker"};
-    private String draft,amount="";
+    private String draft,amount="",coordinates="",heal,home,homeCmd,shop;
+    private int shownTab=-1;
     private final String[] tabs={"Miner","Navigation","Recovery","Settings","Storage","Tools","AI"};
-    ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();}
+    ClientMenu(K2Client client){super(Component.literal("K2Client"));this.client=client;draft=client.targetText();heal=client.config.heal;home=client.config.safeHome;homeCmd=client.config.homeCommand;shop=client.config.shopCommand;}
     @Override protected void init(){
         w=Math.min(420,width-12);h=Math.min(244,height-12);left=(width-w)/2;top=(height-h)/2;main=left+100;
+        capture();shownTab=tab;
         input=null;quantity=null;homeCommand=null;apiKey=null;
         int panelW=w-112;
         for(int i=0;i<tabs.length;i++){final int n=i;button(left+8,top+35+i*24,82,(tab==i?"> ":"")+tabs[i],()->{capture();tab=n;rebuildWidgets();});}
@@ -37,17 +39,18 @@ final class ClientMenu extends Screen {
             button(main,top+158,panelW,"Mining delay: "+client.config.mineDelay+" ticks",()->{capture();client.config.mineDelay=client.config.mineDelay>=60?10:Math.min(60,client.config.mineDelay+10);client.refreshSettings();rebuildWidgets();});
             toggle(main,top+178,panelW,"Sand sweep (vanilla)",()->client.config.surfaceSweep,v->client.config.surfaceSweep=v);
         }else if(tab==1){
-            input=box(main,top+47,panelW,"","Coordinates: x y z");
+            input=box(main,top+47,panelW,coordinates,"Coordinates: x y z");
             button(main,top+72,panelW,"Navigate",()->run("goto "+input.getValue()));
             toggle(main,top+98,panelW,"Jump",()->client.config.jump,v->client.config.jump=v);
             toggle(main,top+120,panelW/2-3,"Sprint",()->client.config.sprint,v->client.config.sprint=v);
             toggle(main+panelW/2+3,top+120,panelW/2-3,"Tunnel",()->client.config.tunnel,v->client.config.tunnel=v);
             toggle(main,top+142,panelW/2-3,"Bridge",()->client.config.bridge,v->client.config.bridge=v);
             toggle(main+panelW/2+3,top+142,panelW/2-3,"Explore",()->client.config.explore,v->client.config.explore=v);
+            toggle(main,top+164,panelW,"Ender pearls (10+ blocks)",()->client.config.pearls,v->client.config.pearls=v);
         }else if(tab==2){
             toggle(main,top+42,panelW,"Auto RTP",()->client.config.rtp,v->client.config.rtp=v);
             toggle(main,top+66,panelW,"Auto eat",()->client.config.eat,v->client.config.eat=v);
-            input=box(main,top+104,panelW,client.config.heal,"Recovery command");
+            input=box(main,top+104,panelW,heal,"Recovery command");
             button(main,top+129,panelW,"Save recovery command",()->{client.config.heal=input.getValue().replaceFirst("^/","");client.refreshSettings();});
             toggle(main,top+155,panelW,"Rejoin on prolonged lag",()->client.config.rejoin,v->client.config.rejoin=v);
         }else if(tab==3){
@@ -58,8 +61,8 @@ final class ClientMenu extends Screen {
             button(main,top+127,panelW,"Scan budget: "+client.config.budget,()->{client.config.budget=client.config.budget>=8192?1024:client.config.budget*2;client.refreshSettings();rebuildWidgets();});
             button(main,top+150,panelW,"Durability reserve: "+client.config.durability,()->{client.config.durability=client.config.durability>=32?4:client.config.durability+4;client.refreshSettings();rebuildWidgets();});
         }else if(tab==4){
-            input=box(main,top+45,panelW,client.config.safeHome,"Safe home name or number");
-            homeCommand=box(main,top+77,panelW,client.config.homeCommand,"Home command");
+            input=box(main,top+45,panelW,home,"Safe home name or number");
+            homeCommand=box(main,top+77,panelW,homeCmd,"Home command");
             button(main,top+99,panelW,"Save safe home",()->{String name=input.getValue().strip();if(name.isEmpty()||name.matches("[A-Za-z0-9_.-]{1,40}")){client.config.safeHome=name;client.config.homeCommand=homeCommand.getValue().replaceFirst("^/","");client.refreshSettings();}});
             toggle(main,top+121,panelW,"Collect dropped items",()->client.config.collect,v->client.config.collect=v);
             toggle(main,top+143,panelW/2-3,"Target only",()->client.config.targetOnly,v->client.config.targetOnly=v);
@@ -68,7 +71,7 @@ final class ClientMenu extends Screen {
             toggle(main,top+35,panelW,"Auto Mending",()->client.config.repair,v->client.config.repair=v);
             toggle(main,top+58,panelW,"Request XP shop",()->client.config.shopBottles,v->client.config.shopBottles=v);
             button(main,top+81,panelW,"Repair target: "+client.config.repairPercent+"%",()->{client.config.repairPercent=client.config.repairPercent>=100?50:client.config.repairPercent+10;client.refreshSettings();rebuildWidgets();});
-            input=box(main,top+119,panelW,client.config.shopCommand,"Server shop command");
+            input=box(main,top+119,panelW,shop,"Server shop command");
             button(main,top+142,panelW,"Save shop command",()->{client.config.shopCommand=input.getValue().strip().replaceFirst("^/","");client.refreshSettings();});
         }else{
             button(main,top+35,panelW,"AI planner: "+(client.config.aiEnabled?"ON":"OFF"),()->{
@@ -93,7 +96,16 @@ final class ClientMenu extends Screen {
             });
         }
     }
-    private void capture(){if(tab==0&&input!=null){draft=input.getValue();amount=quantity.getValue();}}
+    private void capture(){
+        if(input==null)return;
+        switch(shownTab){
+            case 0 -> {draft=input.getValue();amount=quantity.getValue();}
+            case 1 -> coordinates=input.getValue();
+            case 2 -> heal=input.getValue();
+            case 4 -> {home=input.getValue();homeCmd=homeCommand.getValue();}
+            case 5 -> shop=input.getValue();
+        }
+    }
     private EditBox box(int x,int y,int width,String value,String hint){EditBox b=new EditBox(font,x,y,width,19,Component.literal(hint));b.setMaxLength(180);b.setValue(value);addRenderableWidget(b);return b;}
     private void button(int x,int y,int width,String name,Runnable action){addRenderableWidget(Button.builder(Component.literal(name),b->action.run()).bounds(x,y,width,19).build());}
     private void toggle(int x,int y,int width,String name,BooleanSupplier get,Consumer<Boolean> set){button(x,y,width,name+"  /  "+(get.getAsBoolean()?"ON":"OFF"),()->{set.accept(!get.getAsBoolean());client.refreshSettings();rebuildWidgets();});}
