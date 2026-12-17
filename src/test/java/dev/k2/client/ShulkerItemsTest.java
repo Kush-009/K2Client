@@ -7,6 +7,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 
@@ -18,7 +20,17 @@ public final class ShulkerItemsTest {
         ItemStack[] slots=new ItemStack[37];
         Arrays.fill(slots,ItemStack.EMPTY);
         var job=new ShulkerPacking(Items.SAND,0,2,3456);
-        var blue=new ItemStack(Items.BLUE_SHULKER_BOX);
+        var registry=BuiltInRegistries.ITEM;
+        var blueItem=registry.getValue(Identifier.fromNamespaceAndPath("minecraft","blue_shulker_box"));
+        var redItem=registry.getValue(Identifier.fromNamespaceAndPath("minecraft","red_shulker_box"));
+        assert blueItem!=null&&redItem!=null&&blueItem!=redItem;
+        int colors=0;
+        for(var key:registry.keySet())if(key.toString().endsWith("shulker_box")){
+            assert InventoryJob.isBox(new ItemStack(registry.getValue(key))) : key;
+            colors++;
+        }
+        assert colors>=17 : colors;
+        var blue=new ItemStack(blueItem);
         var renamed=blue.copy();
         renamed.set(DataComponents.CUSTOM_NAME,Component.literal("Storage"));
         renamed.set(DataComponents.CONTAINER,ItemContainerContents.EMPTY);
@@ -31,9 +43,9 @@ public final class ShulkerItemsTest {
         assert job.scanSlots(i->slots[i],(i,n)->true).complete();
         slots[2]=ItemStack.EMPTY;
         assert !job.scanSlots(i->slots[i],(i,n)->true).complete();
-        slots[36]=new ItemStack(Items.RED_SHULKER_BOX);
+        slots[36]=new ItemStack(redItem);
         assert job.scanSlots(i->slots[i],(i,n)->true).complete();
-        job.recordPickup(Items.BLUE_SHULKER_BOX,0,65);
+        job.recordPickup(blueItem,0,65);
         slots[33]=ItemStack.EMPTY;
         var packed=blue.copy();
         packed.set(DataComponents.CONTAINER,ItemContainerContents.fromItems(List.of(
@@ -51,7 +63,7 @@ public final class ShulkerItemsTest {
             new ItemStack(Items.SAND,64),new ItemStack(Items.DIRT,1))));
         assert !job.scanSlots(i->slots[i],(i,n)->true).complete();
         assert !job.sameStack(packed,repacked);
-        slots[26]=new ItemStack(Items.BLUE_SHULKER_BOX);
+        slots[26]=new ItemStack(blueItem);
         assert !job.scanSlots(i->slots[i],(i,n)->true).complete();
         System.out.println("Passed real Minecraft item checks for renamed, moved, colored, empty, packed and mixed shulkers.");
     }
