@@ -1,4 +1,4 @@
-# K2Client 0.9.1
+# K2Client 0.9.2
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -58,3 +58,6 @@ Sand sweep prioritizes reachable faces by camera angle, distance and adjacency t
 
 ## Restored-block recovery (0.9.1)
 After an acknowledged target block is restored, stop attacking it and exclude its 8x8 tile and neighboring tiles for the task. Rescan for another loaded mining area after a 20-tick backoff. Stop and require manual resumption on the fourth consecutive restoration; a confirmed successful target break resets the streak, but excluded areas remain excluded until a new task. Unacknowledged, unloaded or restored obstruction blocks still pause immediately. If no alternative loaded area is found during recovery, pause rather than repeatedly teleporting. Recovery cannot distinguish a connection issue, falling sand, or server protection; only use where automation is permitted. Minecraft runtime verification is required.
+
+## Lag reconnect (0.9.2)
+F7 > Recovery > Rejoin on prolonged lag (on by default), or #rejoin on/off. If a mining target's vanilla prediction has not been acknowledged for 240 client ticks (about 12 seconds at normal client tick rate), stop input, disconnect locally, wait 200 client ticks, and reconnect using the normal connection screen to the same server address. Resume the existing mining job only after the same player and server are present, the world changes, menus close, and a short stabilization wait passes. At most three lag reconnects per mining job, with at least 60 seconds between attempts. Explicit server disconnects, kick/ban screens, failed login, cancelled connections, tunnel obstruction timeouts and active shulker/repair transactions do not trigger this behavior. The fourth consecutive restored-target stop remains unchanged. This cannot fix persistent network or server performance issues; use only where automation is allowed. Live reconnect behavior has not been tested.
