@@ -1,4 +1,4 @@
-# K2Client 0.9.0
+# K2Client 0.9.1
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -55,3 +55,6 @@ F7 > Miner > Sand sweep (vanilla): enabled by default, skips the optional fixed 
 
 ## Area sweep (0.9.0)
 Sand sweep prioritizes reachable faces by camera angle, distance and adjacency to the last confirmed break. It considers nearby vertical surfaces, chooses supported walking steps independently of the mining camera, and uses ordinary movement keys. Acknowledgement and protection checks remain enabled: the client releases attack until the previous break is reconciled, and may still pause on falling blocks, lag or refused actions. Sand collection batches are increased to 24 with a bounded pickup route; edge waypoint tolerance is relaxed and adjacent pickup approaches are considered. Multiplayer shulker packing waits for inventory/container synchronization within the existing timeout without repeating interactions. Verify behavior on a permitted server; the new movement and packing have not yet been tested in-game.
+
+## Restored-block recovery (0.9.1)
+After an acknowledged target block is restored, stop attacking it and exclude its 8x8 tile and neighboring tiles for the task. Rescan for another loaded mining area after a 20-tick backoff. Stop and require manual resumption on the fourth consecutive restoration; a confirmed successful target break resets the streak, but excluded areas remain excluded until a new task. Unacknowledged, unloaded or restored obstruction blocks still pause immediately. If no alternative loaded area is found during recovery, pause rather than repeatedly teleporting. Recovery cannot distinguish a connection issue, falling sand, or server protection; only use where automation is permitted. Minecraft runtime verification is required.
