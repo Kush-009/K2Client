@@ -49,6 +49,7 @@ final class ClientMenu extends Screen {
             toggle(main,top+66,panelW,"Auto eat",()->client.config.eat,v->client.config.eat=v);
             input=box(main,top+104,panelW,client.config.heal,"Recovery command");
             button(main,top+129,panelW,"Save recovery command",()->{client.config.heal=input.getValue().replaceFirst("^/","");client.refreshSettings();});
+            toggle(main,top+155,panelW,"Rejoin on prolonged lag",()->client.config.rejoin,v->client.config.rejoin=v);
         }else if(tab==3){
             toggle(main,top+35,panelW,"Auto tool",()->client.config.tools,v->client.config.tools=v);
             toggle(main,top+58,panelW,"Inventory protection",()->client.config.inventory,v->client.config.inventory=v);
