@@ -330,7 +330,7 @@ public final class K2Client implements ClientModInitializer {
             graphics.fill(8,8,222,59,0xD917191E);
             graphics.text(mc.font,"K2Client  /  "+(maintenance.active()?"Repairing":recovering?"Recovery":navigating?"Navigation":mine?"Mining":"Search"),14,14,0xFFE9E9EC,false);
             graphics.text(mc.font,"Items: "+collected+(limit>0?"/"+limit:"")+(bulkMining?"  |  Patch: "+patch.size():"  |  Route: "+route.size()),14,26,0xFFACB1BD,false);
-            graphics.text(mc.font,pearls.flying()?"Pearl in flight":observedBreak!=null?"Waiting for server acknowledgement":miningTarget==null?message:("Target: "+miningTarget.toShortString()),14,38,0xFFAAC5E8,false);
+            graphics.text(mc.font,packing!=null&&packing.active()?packing.detail():pearls.flying()?"Pearl in flight":observedBreak!=null?"Waiting for server acknowledgement":miningTarget==null?message:("Target: "+miningTarget.toShortString()),14,38,0xFFAAC5E8,false);
             BlockPos p=mc.player.blockPosition();
             for(BlockPos node:route) { int dx=node.getX()-p.getX(), dz=node.getZ()-p.getZ(); if(Math.abs(dx)<=16&&Math.abs(dz)<=16) graphics.fill(202+dx,40+dz,204+dx,42+dz,0xFF739ACA); }
         });
@@ -437,13 +437,15 @@ public final class K2Client implements ClientModInitializer {
                 int requested;
                 try{requested=request.items(output.getDefaultInstance().getMaxStackSize());}catch(IllegalArgumentException e){tell(mc,e.getMessage());return;}
                 boolean pack=mining&&request.unit()==MiningQuantity.Unit.SHULKER;
+                if(pack&&InventoryJob.isBox(output.getDefaultInstance())){tell(mc,"Shulkers cannot be placed inside other shulkers.");return;}
                 if(pack&&InventoryJob.emptyBoxes(mc.player.getInventory())<request.amount()){tell(mc,"Need "+request.amount()+" empty shulker boxes; found "+InventoryJob.emptyBoxes(mc.player.getInventory())+" in main inventory/hotbar.");return;}
                 stop(mc); targets.putAll(resolved); wanted.addAll(resolved.values());drops.addAll(outputs);
                 quantity=request;targetText=arg;limit=requested;mine=mining;baseline=looseCount(mc);running=true;world=mc.level;
                 bulkMining=mine&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)));
                 boolean reserve=mine&&config.reserveBulk&&outputs.size()==1&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)))&&(limit==0||limit>=64);
-                if(pack)packing=new ShulkerPacking(mc,output,baseline,request.amount(),limit);
-                else if(mine&&mc.hasSingleplayerServer()&&reserve)inventoryJob=new InventoryJob(output,baseline,0,true,limit);
+                if(mining&&outputs.size()==1&&!InventoryJob.isBox(output.getDefaultInstance()))
+                    packing=new ShulkerPacking(mc,output,baseline,pack?request.amount():0,limit);
+                if(!pack&&mine&&mc.hasSingleplayerServer()&&reserve)inventoryJob=new InventoryJob(output,baseline,0,true,limit);
                 begin(mc);
                 tell(mc,(mine?"Mining search ":"Searching ")+targets.keySet());
             }
@@ -471,7 +473,7 @@ public final class K2Client implements ClientModInitializer {
                 tell(mc,"Resumed.");
             }
             case "status" -> tell(mc,status()+" | Pearls "+pearls.status(mc,config.pearls)
-                +" | Restored "+restoration.total()+"/4 | Rejoins "+rejoinAttempts+"/"+REJOIN_LIMIT);
+                +(packing==null?"":" | Stored "+packing.stored())+" | Restored "+restoration.total()+"/4 | Rejoins "+rejoinAttempts+"/"+REJOIN_LIMIT);
             case "rtp" -> { if(!arg.equals("on")&&!arg.equals("off")) { tell(mc,"Use #rtp on/off"); return; } autoRtp=arg.equals("on"); config.rtp=autoRtp;config.save(); tell(mc,"RTP "+autoRtp+" (local server plugin required)"); }
             case "healcmd" -> { healCommand=arg.equals("off")?"":arg.replaceFirst("^/",""); config.heal=healCommand;config.save(); tell(mc,"Recovery command configured."); }
         }
@@ -509,7 +511,13 @@ public final class K2Client implements ClientModInitializer {
             }
             previousHealth=hp;
             if(!packing.tick(mc,ticks)){pause(mc,packing.error());return;}
-            collected=packing.packed();message=packing.detail();
+            if(packing.active())message=packing.detail();
+            else{
+                collected=packing.progress(mc);
+                begin(mc);
+                if(config.collect&&(limit==0||collected<limit)&&hasDropCapacity(mc))startPickup(mc);
+                tell(mc,"Shulker retrieved. Stored "+packing.stored()+" items this job.");
+            }
             return;
         }
         if(mc.gui.screen()!=null) {
@@ -586,7 +594,10 @@ public final class K2Client implements ClientModInitializer {
         if(config.eat&&mc.player.getFoodData().getFoodLevel()<16&&eat(mc))return;
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
         if(navigating){if(mc.player.blockPosition().equals(destination)){stop(mc);tell(mc,"Arrived.");}else followRoute(mc,destination,false);return;}
-        if(config.inventory&&mine&&!hasDropCapacity(mc)){pause(mc,"No space for target items.");return;}
+        if(config.inventory&&mine&&!hasDropCapacity(mc)){
+            pause(mc,packing!=null&&(packing.required()||config.autoStore)?packing.blocked(mc):
+                "Inventory full. Free a slot or enable Auto-pack for a single target.");return;
+        }
         if(pickupUntil>0){collectDrops(mc);return;}
         if(explorationGoal!=null){
             if(mc.player.blockPosition().equals(explorationGoal)){visitedFrontiers.add(explorationGoal);begin(mc);}
@@ -1098,19 +1109,22 @@ public final class K2Client implements ClientModInitializer {
         return false;
     }
     private boolean updateInventory(Minecraft mc){
-        if(packing!=null){
-            collected=packing.packed();
-            if(!packing.boxesPresent(mc)){pause(mc,"Reserved shulker missing or changed; check inventory.");return true;}
-            if(collected>=limit)return false;
-            if(packing.needsPacking(mc)){
-                release(mc);PickupGuard.clear();pickupUntil=0;pickupGoal=null;pickupEntityPos=null;resetRoute();
+        if(inventoryPending){stopMovement(mc);releaseAttack(mc);return true;}
+        collected=packing==null?Math.max(0,looseCount(mc)-baseline):packing.progress(mc);
+        if(limit>0&&collected>=limit)return false;
+        if(packing!=null&&(packing.required()||config.autoStore)){
+            if(packing.required()&&!packing.boxesPresent(mc)){
+                pause(mc,"Reserved shulker missing or changed. Check inventory.");return true;
+            }
+            if(packing.needsPacking(mc)&&packing.canPack(mc)){
+                release(mc);resetBreakDelay();PickupGuard.clear();resetRoute();
                 if(!packing.tick(mc,ticks)){pause(mc,packing.error());return true;}
                 message=packing.detail();return true;
             }
-            return false;
+            // Slot reservation must not scatter stacks while a box can accept them.
+            if(inventoryJob!=null&&packing.canPack(mc))return false;
         }
-        if(inventoryJob==null){collected=Math.max(0,looseCount(mc)-baseline);return false;}
-        if(inventoryPending){stopMovement(mc);releaseAttack(mc);return true;}
+        if(inventoryJob==null)return false;
         if(ticks%5!=0)return false;
         var server=mc.getSingleplayerServer();if(server==null){pause(mc,"Integrated inventory service unavailable.");return true;}
         var id=mc.player.getUUID();var job=inventoryJob;int epoch=jobEpoch;inventoryPending=true;
@@ -1120,7 +1134,7 @@ public final class K2Client implements ClientModInitializer {
             try{result=player==null?new InventoryJob.Result(0,false,"Player unavailable"):job.update(player);}
             catch(Exception e){result=new InventoryJob.Result(0,false,"Inventory service: "+e.getClass().getSimpleName());}
             var answer=result;
-            mc.execute(()->{if(epoch!=jobEpoch)return;inventoryPending=false;collected=answer.collected();if(!answer.error().isEmpty())pause(mc,answer.error());});
+            mc.execute(()->{if(epoch!=jobEpoch)return;inventoryPending=false;if(!answer.error().isEmpty())pause(mc,answer.error());});
         });
         return false;
     }

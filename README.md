@@ -1,4 +1,4 @@
-# K2Client 0.9.4
+# K2Client 0.9.5
 
 Client mod for Minecraft Java 26.4 with Fabric Loader 0.20.1 and Fabric API 0.169.3+26.4. Replace the previous K2Client JAR in the mods folder. Use on servers that allow automation. Test in a disposable world first.
 
@@ -23,7 +23,13 @@ Press F7 and open Navigation, or type `#pearls on`, `#pearls off` or `#pearls st
 
 K2 holds the normal attack input on the targeted block and waits for server reconciliation. Sand sweep skips the optional extra mining delay, favors exposed patches with more sand and less sandstone, and uses supported walking steps. Other blocks use the configured delay of 10–60 ticks. Pickup follows matching items within 16 blocks, sticking with one item until collected, gone or stalled. A sweep lasts at most 600 ticks.
 
-Shulker jobs need empty boxes in the hotbar or main inventory, open level ground and permission to place, open and retrieve the box. K2 uses the same placement and transfer flow in multiplayer and single-player. It checks for a transferable whole stack before placement. Mixed pre-existing stacks can require manual sorting. After interruption, check the box and inventory before starting a new job. Strict pickup filtering and bulk slot reservation are single-player features.
+### Automatic shulker storage
+
+F7 → Storage → Auto-pack shulkers is on by default. A normal single-output job such as `#mine sand` or `#mine sand 40 stack` can now put loose items into a shulker as the inventory fills. K2 prefers a partially filled box of the same plain item and otherwise uses an empty one. It skips mixed and full boxes. When all slots hold unrelated items, free a slot for the first pickup. Turn Auto-pack off to keep normal jobs from using boxes.
+
+For `#mine sand 1 shulker`, provide one empty shulker per requested box before starting. These jobs still require packing even if automatic storage for ordinary jobs is off. Existing loose sand can be moved into storage to make room. It does not increase the new-item count. Check `#status` for the number stored during the job.
+
+Use survival mode on open, level ground where box placement, breaking and automation are permitted. Keep the box in the hotbar or main inventory. K2 selects a hotbar box directly or temporarily swaps an inventory box into the hotbar and restores the selection. It waits for placement, transfer and pickup updates before continuing. If a step times out, inspect the indicated slot, container or box location before resuming. A placed box may require manual retrieval. Strict pickup filtering and bulk slot reservation are single-player features.
 
 ## Lag recovery
 

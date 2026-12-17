@@ -75,3 +75,11 @@ tasks.register('returnWatchTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn returnWatchTest
+
+tasks.register('storagePlanTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.StoragePlanTest'
+    enableAssertions = true
+}
+check.dependsOn storagePlanTest

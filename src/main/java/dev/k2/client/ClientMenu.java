@@ -67,6 +67,7 @@ final class ClientMenu extends Screen {
             toggle(main,top+121,panelW,"Collect dropped items",()->client.config.collect,v->client.config.collect=v);
             toggle(main,top+143,panelW/2-3,"Target only",()->client.config.targetOnly,v->client.config.targetOnly=v);
             toggle(main+panelW/2+3,top+143,panelW/2-3,"Bulk slots",()->client.config.reserveBulk,v->client.config.reserveBulk=v);
+            toggle(main,top+165,panelW,"Auto-pack shulkers",()->client.config.autoStore,v->client.config.autoStore=v);
         }else if(tab==5){
             toggle(main,top+35,panelW,"Auto Mending",()->client.config.repair,v->client.config.repair=v);
             toggle(main,top+58,panelW,"Request XP shop",()->client.config.shopBottles,v->client.config.shopBottles=v);

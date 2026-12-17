@@ -11,6 +11,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -18,9 +19,13 @@ import java.util.*;
 
 /** Place, open, fill and retrieve actual boxes using vanilla interactions. */
 final class ShulkerPacking {
-    private enum Phase { IDLE, SWAPPED, PLACING, RESTORE, OPENING, FILL, CHECK_MOVE, CLOSED, BREAK, ACK, PICKUP }
+    private enum Phase { IDLE, SETTLE, SWAPPED, AIM, PLACING, RESTORE, OPENING, FILL, CHECK_MOVE, CLOSED, BREAK, ACK, PICKUP }
     private final Item item;
     private final int baseline,limit,capacity;
+    private final boolean boxesRequired;
+    private int stored,previousSlot,beforeFill,openedMenu,movedSlot,remainingCount;
+    private boolean swapped;
+    private ItemStack candidate=ItemStack.EMPTY;
     private final List<ItemStack> boxes=new ArrayList<>();
     private Phase phase=Phase.IDLE;
     private int index=-1,source=-1,selected=-1,stepAt,deadline,sequence=-1,initialSequence,expectedCount,matchingBeforePickup;
@@ -31,7 +36,7 @@ final class ShulkerPacking {
     private Object world;
     private String error="";
     ShulkerPacking(Minecraft mc,Item item,int baseline,int count,int limit){
-        this.item=item;this.baseline=baseline;this.limit=limit;capacity=27*item.getDefaultInstance().getMaxStackSize();
+        boxesRequired=count>0;this.item=item;this.baseline=baseline;this.limit=limit;capacity=27*item.getDefaultInstance().getMaxStackSize();
         var inv=mc.player.getInventory();
         for(int i=0;i<36&&boxes.size()<count;i++){
             var s=inv.getItem(i);
@@ -48,7 +53,9 @@ final class ShulkerPacking {
             if(stack.is(item))n+=stack.getCount();
         }return n;
     }
-    int packed(){int n=0;for(var s:boxes)n+=Math.max(0,contents(s));return n;}
+    int progress(Minecraft mc){return StoragePlan.progress(boxesRequired,baseline,loose(mc),stored);}
+    int stored(){return stored;}
+    boolean required(){return boxesRequired;}
     boolean boxesPresent(Minecraft mc){
         int[] used=new int[36];
         for(var box:boxes){boolean found=false;for(int i=0;i<36;i++){
@@ -57,28 +64,38 @@ final class ShulkerPacking {
         }if(!found)return false;}
         return true;
     }
-    private int matchingBoxes(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(boxes.get(index).getItem())&&contents(s)==expectedCount)n+=s.getCount();}return n;}
+    private int matchingBoxes(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(candidate.getItem())&&contents(s)==expectedCount)n+=s.getCount();}return n;}
     private int loose(Minecraft mc){int n=0;for(int i=0;i<36;i++){var s=mc.player.getInventory().getItem(i);if(s.is(item))n+=s.getCount();}return n;}
-    private int fresh(Minecraft mc){return Math.max(0,loose(mc)-baseline);}
     private int emptySlots(Minecraft mc){int n=0;for(int i=0;i<36;i++)if(mc.player.getInventory().getItem(i).isEmpty())n++;return n;}
     boolean needsPacking(Minecraft mc){
         if(active())return true;
-        int n=fresh(mc);
-        if(n<=0)return false;
-        int stackSize=item.getDefaultInstance().getMaxStackSize();
-        if(n<Math.min(capacity,8*stackSize)&&packed()+n<limit&&emptySlots(mc)>1)return false;
-        // Do not place a box until at least one stack fits the next transaction.
-        int space=0;
-        for(var box:boxes){space=capacity-contents(box);if(space>0)break;}
-        int allowance=Math.min(Math.min(n,space),limit-packed());
-        boolean whole=false,room=false;
+        var inv=mc.player.getInventory();
+        boolean room=false;
         for(int i=0;i<36;i++){
-            var stack=mc.player.getInventory().getItem(i);
-            if(!stack.is(item))continue;
-            if(stack.getCount()<stack.getMaxStackSize())room=true;
-            if(stack.getCount()<=allowance)whole=true;
+            var stack=inv.getItem(i);
+            if(stack.is(item)&&stack.getCount()<stack.getMaxStackSize()){room=true;break;}
         }
-        return whole&&(n>=Math.min(capacity,8*stackSize)||packed()+n>=limit||n>=stackSize||!room);
+        return StoragePlan.shouldPack(boxesRequired,baseline,loose(mc),stored,limit,emptySlots(mc),room,
+            item.getDefaultInstance().getMaxStackSize());
+    }
+    // Ordinary jobs can reuse a partially filled box but never mix unrelated contents.
+    private int overflowBox(Minecraft mc){
+        int best=-1,most=-1;
+        for(int i=0;i<36;i++){
+            var s=mc.player.getInventory().getItem(i);
+            int n=contents(s);
+            if(n<0||n>=capacity||n<=most)continue;
+            if(n>0&&InventoryJob.contents(s).stream().anyMatch(v->!v.isEmpty()
+                    &&!ItemStack.isSameItemSameComponents(v,item.getDefaultInstance())))continue;
+            best=i;most=n;
+        }
+        return best;
+    }
+    boolean canPack(Minecraft mc){return boxesRequired ? stored<limit : overflowBox(mc)>=0;}
+    String blocked(Minecraft mc){
+        if(loose(mc)==0)return "Inventory full. Free one slot to pick up the first target item.";
+        if(boxesRequired&&stored>=limit)return "Reserved boxes filled. Free one slot for the remaining items.";
+        return "Inventory full. Add an empty shulker or a box with only this target item and room.";
     }
     private boolean inventoryReady(Minecraft mc){return mc.player.containerMenu==mc.player.inventoryMenu&&mc.player.inventoryMenu.getCarried().isEmpty()&&mc.gui.screen()==null;}
     private int findBox(Minecraft mc,ItemStack wanted){
@@ -88,7 +105,7 @@ final class ShulkerPacking {
     }
     private int sequence(Minecraft mc){return ((BreakAcknowledgements)(Object)mc.level).k2$currentSequence();}
     private boolean ack(Minecraft mc){return sequence>=0&&((BreakAcknowledgements)(Object)mc.level).k2$acknowledgedSequence()>=sequence;}
-    private void next(Phase state,int ticks,int delay){phase=state;stepAt=ticks+delay;deadline=ticks+160;}
+    private void next(Phase state,int ticks,int delay){phase=state;stepAt=ticks+delay;deadline=ticks+240;}
     private boolean air(Minecraft mc,BlockPos p){return mc.level.hasChunkAt(p)&&mc.level.getBlockState(p).isAir()&&mc.level.getFluidState(p).isEmpty();}
     private boolean floor(Minecraft mc,BlockPos p){return mc.level.hasChunkAt(p)&&mc.level.getFluidState(p).isEmpty()&&mc.level.getBlockState(p).isFaceSturdy(mc.level,p,Direction.UP);}
     private static void aim(Minecraft mc,Vec3 p){
@@ -100,12 +117,19 @@ final class ShulkerPacking {
         var h=mc.level.clip(new ClipContext(mc.player.getEyePosition(),p,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,mc.player));
         return h.getType()==HitResult.Type.BLOCK?h:null;
     }
+    private boolean usable(Minecraft mc,BlockPos p){
+        if(!mc.level.getWorldBorder().isWithinBounds(p)||!air(mc,p)||!air(mc,p.above())||!floor(mc,p.below()))return false;
+        Vec3 center=Vec3.atBottomCenterOf(p);
+        AABB area=new AABB(center.add(-.5,0,-.5),center.add(.5,1.5,.5));
+        return !mc.player.getBoundingBox().intersects(area)
+            &&mc.level.getEntities(mc.player,area,e->e.isPickable()).isEmpty();
+    }
     private BlockPos findSite(Minecraft mc){
         if(!mc.player.onGround())return null;
         BlockPos feet=mc.player.blockPosition();
         for(Direction d:Direction.Plane.HORIZONTAL){
             BlockPos p=feet.relative(d);
-            if(!air(mc,p)||!air(mc,p.above())||!floor(mc,p.below()))continue;
+            if(!usable(mc,p))continue;
             Vec3 top=Vec3.atCenterOf(p.below()).add(0,.5,0);
             var h=hit(mc,top.add(0,-.01,0));
             if(h!=null&&h.getBlockPos().equals(p.below())&&h.getDirection()==Direction.UP)return p;
@@ -119,7 +143,26 @@ final class ShulkerPacking {
         if(attack){mc.options.keyAttack.setDown(false);attack=false;}
         if(walk){mc.options.keyUp.setDown(false);walk=false;}
     }
-    void cancel(Minecraft mc){release(mc);}
+    private void restoreSelection(Minecraft mc){
+        if(mc.player!=null&&mc.level==world&&selected>=0)mc.player.getInventory().setSelectedSlot(previousSlot);
+    }
+    void cancel(Minecraft mc){
+        release(mc);
+        if(mc.player==null||mc.level!=world||!active())return;
+        // Undo a rejected placement only if both original stacks are demonstrably intact.
+        if(swapped&&mc.gameMode!=null&&inventoryReady(mc)&&site!=null&&air(mc,site)){
+            var inv=mc.player.getInventory();
+            if(ItemStack.matches(inv.getItem(source),original)&&ItemStack.matches(inv.getItem(selected),sourceStack)){
+                swap(mc,source,selected);swapped=false;
+            }
+        }
+        restoreSelection(mc);
+        boolean unplaced=phase==Phase.PLACING&&site!=null&&air(mc,site)&&!swapped&&inventoryReady(mc)
+            &&ItemStack.matches(mc.player.getInventory().getItem(source),sourceStack);
+        if(unplaced||phase==Phase.SETTLE||((phase==Phase.AIM||phase==Phase.SWAPPED)&&!swapped)){
+            phase=Phase.IDLE;world=null;site=null;error="";
+        }
+    }
     private boolean fail(Minecraft mc,String message){
         release(mc);error=message+(site==null?"":" Box site: "+site.toShortString()+".");
         // Leave all real items where the server put them; never blindly retry a transaction.
@@ -146,47 +189,93 @@ final class ShulkerPacking {
             if(!inventoryReady(mc))return fail(mc,"Close the current container before packing.");
             if(!needsPacking(mc))return true;
             if(!boxesPresent(mc))return fail(mc,"Reserved shulker missing or changed.");
-            world=mc.level;index=-1;
-            for(int i=0;i<boxes.size();i++)if(contents(boxes.get(i))<capacity){index=i;break;}
-            if(index<0)return fail(mc,"No remaining shulker capacity.");
-            source=findBox(mc,boxes.get(index));if(source<0)return fail(mc,"Reserved shulker missing or changed.");
-            site=findSite(mc);if(site==null)return fail(mc,"No safe adjacent place for a shulker. Move to level open ground.");
-            selected=inv.getSelectedSlot();boxBlock=((BlockItem)boxes.get(index).getItem()).getBlock();
-            expectedCount=contents(boxes.get(index));original=inv.getItem(selected).copy();sourceStack=inv.getItem(source).copy();
-            if(source!=selected){swap(mc,source,selected);next(Phase.SWAPPED,ticks,8);}
-            else next(Phase.SWAPPED,ticks,1);
+            world=mc.level;index=source=selected=-1;swapped=false;site=null;
+            next(Phase.SETTLE,ticks,2);
             return true;
         }
         if(mc.level!=world)return fail(mc,"World changed during packing.");
-        if(site==null||!mc.level.hasChunkAt(site))return fail(mc,"Shulker site unloaded.");
-        if(ticks>deadline)return fail(mc,"Packing operation timed out; check the box and inventory.");
+        if(site!=null&&!mc.level.hasChunkAt(site))return fail(mc,"Shulker site unloaded.");
+        if(ticks>deadline){
+            String problem=switch(phase){
+                case SETTLE -> "Stand on level ground to pack.";
+                case SWAPPED -> "Hotbar swap unconfirmed. Check your inventory.";
+                case PLACING -> "Placement unconfirmed. Check the site and inventory.";
+                case OPENING -> "Shulker menu or contents did not arrive.";
+                case CHECK_MOVE -> "Item transfer unconfirmed. Check the open box.";
+                case ACK -> "Shulker break unconfirmed. Check the site.";
+                case PICKUP -> "Filled box pickup unconfirmed.";
+                default -> "Timed out during "+detail()+".";
+            };
+            return fail(mc,problem);
+        }
         if(ticks<stepAt)return true;
+        if(phase!=Phase.OPENING&&phase!=Phase.FILL&&phase!=Phase.CHECK_MOVE&&!inventoryReady(mc))
+            return fail(mc,"Screen changed while packing. Check the shulker.");
         switch(phase){
+            case SETTLE -> {
+                if(!inventoryReady(mc))return fail(mc,"Close the current screen before packing.");
+                if(!mc.player.onGround()||mc.player.getDeltaMovement().horizontalDistanceSqr()>.001)return true;
+                if(boxesRequired){
+                    for(int i=0;i<boxes.size();i++)if(contents(boxes.get(i))<capacity){index=i;break;}
+                    if(index<0)return fail(mc,"Reserved shulkers are full.");
+                    source=findBox(mc,boxes.get(index));
+                }else source=overflowBox(mc);
+                if(source<0)return fail(mc,"No suitable shulker found in inventory.");
+                sourceStack=inv.getItem(source).copy();candidate=sourceStack.copyWithCount(1);
+                boxBlock=((BlockItem)candidate.getItem()).getBlock();
+                beforeFill=expectedCount=contents(candidate);
+                site=findSite(mc);
+                if(site==null)return fail(mc,"No open adjacent shulker site. Move to level ground, then #resume.");
+                previousSlot=inv.getSelectedSlot();
+                int empty=-1;
+                for(int i=0;i<9;i++)if(inv.getItem(i).isEmpty()){empty=i;break;}
+                selected=StoragePlan.hotbar(source,previousSlot,empty);
+                original=inv.getItem(selected).copy();
+                swapped=source>=9;
+                if(swapped)swap(mc,source,selected);
+                next(Phase.SWAPPED,ticks,swapped?8:1);
+            }
             case SWAPPED -> {
                 if(!inventoryReady(mc))return fail(mc,"Inventory changed during shulker move.");
-                if(!ItemStack.matches(inv.getItem(selected),sourceStack))return true;
-                if(!air(mc,site)||!air(mc,site.above())||!floor(mc,site.below()))return fail(mc,"Placement site changed.");
-                Vec3 top=Vec3.atCenterOf(site.below()).add(0,.5,0);var h=hit(mc,top.add(0,-.01,0));
-                if(h==null||!h.getBlockPos().equals(site.below())||h.getDirection()!=Direction.UP)return fail(mc,"Placement face is obstructed.");
-                inv.setSelectedSlot(selected);aim(mc,top);
+                if(!ItemStack.matches(inv.getItem(selected),sourceStack)
+                        ||(swapped&&!ItemStack.matches(inv.getItem(source),original)))return true;
+                inv.setSelectedSlot(selected);
+                aim(mc,Vec3.atBottomCenterOf(site));
+                next(Phase.AIM,ticks,2);
+            }
+            case AIM -> {
+                if(!inventoryReady(mc)||inv.getSelectedSlot()!=selected||!ItemStack.matches(inv.getItem(selected),sourceStack))
+                    return fail(mc,"Selected shulker changed.");
+                if(!usable(mc,site))return fail(mc,"Placement site obstructed.");
+                Vec3 top=Vec3.atBottomCenterOf(site);
+                var h=hit(mc,top.add(0,-.01,0));
+                if(h==null||!h.getBlockPos().equals(site.below())||h.getDirection()!=Direction.UP)
+                    return fail(mc,"Placement face is obstructed.");
                 int before=sequence(mc);
-                mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,new BlockHitResult(top,Direction.UP,site.below(),false));
+                var result=mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,h);
                 sequence=sequence(mc);if(sequence==before)sequence=-1;
+                if(!result.consumesAction()&&sequence<0)return fail(mc,"Could not use shulker on this face.");
                 next(Phase.PLACING,ticks,5);
             }
             case PLACING -> {
-                if(!ack(mc))return true;
-                if(mc.level.getBlockState(site).getBlock()!=boxBlock)return fail(mc,"Server did not accept shulker placement.");
-                if(!ItemStack.matches(inv.getItem(selected),sourceStack.getCount()==1?ItemStack.EMPTY:sourceStack.copyWithCount(sourceStack.getCount()-1)))return true;
-                if(source!=selected){
-                    if(!inventoryReady(mc)||!ItemStack.matches(inv.getItem(source),original))return fail(mc,"Inventory changed during placement.");
+                if(!inventoryReady(mc))return fail(mc,"Inventory changed during placement.");
+                var remaining=sourceStack.getCount()==1?ItemStack.EMPTY:sourceStack.copyWithCount(sourceStack.getCount()-1);
+                boolean changed=ItemStack.matches(inv.getItem(selected),remaining)
+                    ||(remaining.isEmpty()&&inv.getItem(selected).is(item));
+                boolean visible=mc.level.getBlockState(site).getBlock()==boxBlock;
+                if(!StoragePlan.placed(sequence>=0,ack(mc),visible,changed))return true;
+                if(swapped){
+                    if(!ItemStack.matches(inv.getItem(source),original))return fail(mc,"Inventory changed during placement.");
                     swap(mc,source,selected);
+                    swapped=false;
                 }
                 next(Phase.RESTORE,ticks,8);
             }
             case RESTORE -> {
                 if(!inventoryReady(mc)||mc.level.getBlockState(site).getBlock()!=boxBlock)return fail(mc,"Placed box unavailable.");
-                if(source!=selected&&!ItemStack.matches(inv.getItem(selected),original))return true;
+                if(source>=9&&!ItemStack.matches(inv.getItem(selected),original)
+                        &&!(original.isEmpty()&&inv.getItem(selected).is(item)))return true;
+                restoreSelection(mc);
                 Vec3 center=Vec3.atCenterOf(site);var h=hit(mc,center);
                 if(h==null||!h.getBlockPos().equals(site))return fail(mc,"Cannot see the placed box.");
                 aim(mc,center);mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,h);
@@ -195,31 +284,37 @@ final class ShulkerPacking {
             case OPENING -> {
                 if(mc.player.containerMenu instanceof ShulkerBoxMenu menu){
                     if(menuCount(menu)!=expectedCount)return true;
-                    next(Phase.FILL,ticks,2);
+                    openedMenu=menu.containerId;next(Phase.FILL,ticks,3);
                 }else if(mc.gui.screen()!=null)return fail(mc,"Unexpected container opened.");
             }
             case FILL -> {
-                if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu)||!menu.getCarried().isEmpty())return fail(mc,"Shulker menu changed.");
+                if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu)||menu.containerId!=openedMenu||!menu.getCarried().isEmpty())return fail(mc,"Shulker menu changed.");
                 int n=menuCount(menu);if(n!=expectedCount)return fail(mc,"Shulker contents changed unexpectedly.");
-                int allowance=Math.min(fresh(mc),Math.min(capacity-n,limit-packed()-(n-contents(boxes.get(index)))));
                 int slot=-1;
-                // Move only whole stacks that fit within the new-item allowance.
-                for(int i=27;i<menu.slots.size();i++){var stack=menu.getSlot(i).getItem();if(stack.is(item)&&stack.getCount()<=allowance&&(slot<0||stack.getCount()>menu.getSlot(slot).getItem().getCount()))slot=i;}
+                if(n<capacity)for(int i=27;i<menu.slots.size();i++){
+                    var stack=menu.getSlot(i).getItem();
+                    if(stack.is(item)&&(slot<0||stack.getCount()>menu.getSlot(slot).getItem().getCount()))slot=i;
+                }
                 if(slot<0){
-                    if(n==contents(boxes.get(index)))return fail(mc,"No complete newly mined stack can be transferred; check pre-existing items.");
+                    if(n==beforeFill)return fail(mc,"Nothing transferred. Check the open box.");
                     mc.player.closeContainer();next(Phase.CLOSED,ticks,8);return true;
                 }
-                int moved=menu.getSlot(slot).getItem().getCount();expectedCount=n+moved;
+                int moved=StoragePlan.transfer(menu.getSlot(slot).getItem().getCount(),capacity-n);
+                expectedCount=n+moved;movedSlot=slot;
+                remainingCount=menu.getSlot(slot).getItem().getCount()-moved;
                 mc.gameMode.handleContainerInput(menu.containerId,slot,0,ContainerInput.QUICK_MOVE,mc.player);
                 next(Phase.CHECK_MOVE,ticks,10);
             }
             case CHECK_MOVE -> {
-                if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu))return fail(mc,"Shulker closed while moving items.");
+                if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu)||menu.containerId!=openedMenu||!menu.getCarried().isEmpty())return fail(mc,"Shulker changed while moving items.");
                 if(menuCount(menu)!=expectedCount)return true;
+                var remaining=menu.getSlot(movedSlot).getItem();
+                if(remainingCount>0&&(!remaining.is(item)||remaining.getCount()!=remainingCount))return true;
                 next(Phase.FILL,ticks,1);
             }
             case CLOSED -> {
                 if(!inventoryReady(mc)||mc.level.getBlockState(site).getBlock()!=boxBlock)return fail(mc,"Cannot retrieve placed shulker.");
+                if(emptySlots(mc)==0)return fail(mc,"No slot to retrieve the filled box. Free a slot and collect it.");
                 matchingBeforePickup=matchingBoxes(mc);initialSequence=sequence(mc);sequence=-1;
                 aim(mc,Vec3.atCenterOf(site));next(Phase.BREAK,ticks,0);deadline=ticks+400;
             }
@@ -231,8 +326,7 @@ final class ShulkerPacking {
                 aim(mc,Vec3.atCenterOf(site));input(mc);
             }
             case ACK -> {
-                if(!ack(mc))return true;
-                if(!air(mc,site))return fail(mc,"Shulker break was rejected or the site changed.");
+                if(!ack(mc)||!air(mc,site))return true;
                 next(Phase.PICKUP,ticks,3);
             }
             case PICKUP -> {
@@ -240,13 +334,16 @@ final class ShulkerPacking {
                 // A returned box must contain exactly the items transferred.
                 if(matchingBoxes(mc)>matchingBeforePickup)for(int i=0;i<36;i++){
                     var stack=inv.getItem(i);
-                    if(stack.is(boxes.get(index).getItem())&&contents(stack)==expectedCount){
-                        boxes.set(index,stack.copyWithCount(1));release(mc);phase=Phase.IDLE;site=null;return true;
+                    if(stack.is(candidate.getItem())&&contents(stack)==expectedCount){
+                        if(boxesRequired)boxes.set(index,stack.copyWithCount(1));
+                        stored+=expectedCount-beforeFill;
+                        release(mc);restoreSelection(mc);phase=Phase.IDLE;site=null;world=null;return true;
                     }
                 }
                 if(!air(mc,site)||!air(mc,site.above())||!floor(mc,site.below()))return fail(mc,"Pickup site no longer safe.");
                 Vec3 goal=Vec3.atBottomCenterOf(site);
-                if(mc.player.position().distanceTo(goal)>2.5)return fail(mc,"Moved away from shulker pickup.");
+                if(Math.abs(mc.player.blockPosition().getX()-site.getX())+
+                        Math.abs(mc.player.blockPosition().getZ()-site.getZ())>1||mc.player.position().distanceTo(goal)>2.5)return fail(mc,"Moved away from shulker pickup.");
                 if(mc.player.position().distanceTo(goal)>.65){
                     aim(mc,goal.add(0,1.62,0));mc.options.keyUp.setDown(true);walk=true;
                 }else release(mc);
