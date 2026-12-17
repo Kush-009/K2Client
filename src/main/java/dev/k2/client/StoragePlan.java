@@ -2,6 +2,7 @@ package dev.k2.client;
 
 /** Mining counters and storage decisions, independent of menu and world timing. */
 final class StoragePlan {
+    static final int OFFHAND=36;
     private StoragePlan() {}
 
     // Repacking existing items frees slots, but cannot satisfy a new mining order.
@@ -24,7 +25,7 @@ final class StoragePlan {
     }
 
     static int hotbar(int source, int selected, int emptyHotbar) {
-        if (source < 0 || source >= 36) throw new IllegalArgumentException("Invalid storage slot");
+        if (source < 0 || source > OFFHAND) throw new IllegalArgumentException("Invalid storage slot");
         if (source < 9) return source;
         return emptyHotbar >= 0 ? emptyHotbar : selected;
     }

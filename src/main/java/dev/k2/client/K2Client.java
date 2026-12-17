@@ -337,7 +337,7 @@ public final class K2Client implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             if (!message.startsWith("#")) return true;
             String command = message.substring(1).strip();
-            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|ai|pearls|rejoin|help)(\\s.*)?")) return true;
+            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|ai|pearls|shulkers?|rejoin|help)(\\s.*)?")) return true;
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> handle(mc, command));
             return false;
@@ -385,6 +385,7 @@ public final class K2Client implements ClientModInitializer {
             tell(mc,"#repair on/off | #shopcmd <local command> | F7 > Tools");
             tell(mc,"#ai on/off/status | F7 > AI | optional local API key");
             tell(mc,"#rejoin on/off | F7 > Recovery");
+            tell(mc,"#shulkers | Show visible shulkers and empty box slots");
             tell(mc,"#pearls on/off/status | F7 > Navigation | 10+ blocks, minimum 7 hearts");
             return;
         }
@@ -438,13 +439,12 @@ public final class K2Client implements ClientModInitializer {
                 try{requested=request.items(output.getDefaultInstance().getMaxStackSize());}catch(IllegalArgumentException e){tell(mc,e.getMessage());return;}
                 boolean pack=mining&&request.unit()==MiningQuantity.Unit.SHULKER;
                 if(pack&&InventoryJob.isBox(output.getDefaultInstance())){tell(mc,"Shulkers cannot be placed inside other shulkers.");return;}
-                if(pack&&InventoryJob.emptyBoxes(mc.player.getInventory())<request.amount()){tell(mc,"Need "+request.amount()+" empty shulker boxes; found "+InventoryJob.emptyBoxes(mc.player.getInventory())+" in main inventory/hotbar.");return;}
                 stop(mc); targets.putAll(resolved); wanted.addAll(resolved.values());drops.addAll(outputs);
                 quantity=request;targetText=arg;limit=requested;mine=mining;baseline=looseCount(mc);running=true;world=mc.level;
                 bulkMining=mine&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)));
                 boolean reserve=mine&&config.reserveBulk&&outputs.size()==1&&resolved.keySet().stream().allMatch(k->k.startsWith("minecraft:")&&BULK.contains(k.substring(10)))&&(limit==0||limit>=64);
                 if(mining&&outputs.size()==1&&!InventoryJob.isBox(output.getDefaultInstance()))
-                    packing=new ShulkerPacking(mc,output,baseline,pack?request.amount():0,limit);
+                    packing=new ShulkerPacking(output,baseline,pack?request.amount():0,limit);
                 if(!pack&&mine&&mc.hasSingleplayerServer()&&reserve)inventoryJob=new InventoryJob(output,baseline,0,true,limit);
                 begin(mc);
                 tell(mc,(mine?"Mining search ":"Searching ")+targets.keySet());
@@ -471,6 +471,10 @@ public final class K2Client implements ClientModInitializer {
                 resetAiTask();running=true;recovering=false;previousHealth=-1;
                 if(navigating)resetRoute();else begin(mc);
                 tell(mc,"Resumed.");
+            }
+            case "shulker","shulkers" -> {
+                tell(mc,ShulkerPacking.inventoryReport(mc));
+                if(packing!=null&&packing.required())tell(mc,packing.active()?packing.detail():packing.report(mc));
             }
             case "status" -> tell(mc,status()+" | Pearls "+pearls.status(mc,config.pearls)
                 +(packing==null?"":" | Stored "+packing.stored())+" | Restored "+restoration.total()+"/4 | Rejoins "+rejoinAttempts+"/"+REJOIN_LIMIT);
@@ -1111,12 +1115,22 @@ public final class K2Client implements ClientModInitializer {
     private boolean updateInventory(Minecraft mc){
         if(inventoryPending){stopMovement(mc);releaseAttack(mc);return true;}
         collected=packing==null?Math.max(0,looseCount(mc)-baseline):packing.progress(mc);
-        if(limit>0&&collected>=limit)return false;
+        boolean done=limit>0&&collected>=limit;
         if(packing!=null&&(packing.required()||config.autoStore)){
-            if(packing.required()&&!packing.boxesPresent(mc)){
-                pause(mc,"Reserved shulker missing or changed. Check inventory.");return true;
+            boolean needsBox=packing.needsPacking(mc);
+            if(packing.required()){
+                var result=packing.checkBoxes(mc,ticks,needsBox||done);
+                if(result!=BoxReservations.State.READY){
+                    release(mc);PickupGuard.clear();
+                    String detail=packing.reservationStatus();
+                    if(result==BoxReservations.State.PAUSE)
+                        pause(mc,detail+". Check #shulkers, then #resume.");
+                    else if(!message.equals("Waiting for inventory. "+detail))tell(mc,"Waiting for inventory. "+detail);
+                    return true;
+                }
             }
-            if(packing.needsPacking(mc)&&packing.canPack(mc)){
+            if(done)return false;
+            if(needsBox&&packing.canPack(mc)){
                 release(mc);resetBreakDelay();PickupGuard.clear();resetRoute();
                 if(!packing.tick(mc,ticks)){pause(mc,packing.error());return true;}
                 message=packing.detail();return true;
@@ -1124,7 +1138,7 @@ public final class K2Client implements ClientModInitializer {
             // Slot reservation must not scatter stacks while a box can accept them.
             if(inventoryJob!=null&&packing.canPack(mc))return false;
         }
-        if(inventoryJob==null)return false;
+        if(done||inventoryJob==null)return false;
         if(ticks%5!=0)return false;
         var server=mc.getSingleplayerServer();if(server==null){pause(mc,"Integrated inventory service unavailable.");return true;}
         var id=mc.player.getUUID();var job=inventoryJob;int epoch=jobEpoch;inventoryPending=true;

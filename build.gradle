@@ -83,3 +83,19 @@ tasks.register('storagePlanTest', JavaExec) {
     enableAssertions = true
 }
 check.dependsOn storagePlanTest
+
+tasks.register('boxReservationsTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.BoxReservationsTest'
+    enableAssertions = true
+}
+check.dependsOn boxReservationsTest
+
+tasks.register('shulkerItemsTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.k2.client.ShulkerItemsTest'
+    enableAssertions = true
+}
+check.dependsOn shulkerItemsTest
