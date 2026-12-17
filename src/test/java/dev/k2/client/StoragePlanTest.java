@@ -19,6 +19,10 @@ public final class StoragePlanTest {
         assert StoragePlan.progress(true,128,0,1728)==1600;
         assert StoragePlan.progress(true,128,128,1728)==1728;
         assert StoragePlan.progress(true,0,114,512)==512;
+        assert StoragePlan.recoverable(1,0,64,8);
+        assert StoragePlan.recoverable(3,1,64,8);
+        assert !StoragePlan.recoverable(3,0,64,8);
+        assert StoragePlan.recoverable(3,0,8,8);
         assert StoragePlan.transfer(64,8)==8;
         assert StoragePlan.transfer(32,1728)==32;
         assert StoragePlan.transfer(64,0)==0;

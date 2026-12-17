@@ -33,6 +33,12 @@ final class StoragePlan {
         return Math.min(stack,Math.max(0,room));
     }
 
+    // A singleton box frees its own slot. A stacked box needs a spare slot or
+    // enough space inside to transfer at least one complete inventory stack.
+    static boolean recoverable(int boxes, int emptySlots, int smallest, int space) {
+        return boxes == 1 || emptySlots > 0 || (smallest > 0 && smallest <= space);
+    }
+
     static boolean placed(boolean hasSequence, boolean acknowledged, boolean boxVisible, boolean slotUpdated) {
         return (!hasSequence || acknowledged) && boxVisible && slotUpdated;
     }

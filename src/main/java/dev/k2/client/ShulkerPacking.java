@@ -79,12 +79,21 @@ final class ShulkerPacking {
             item.getDefaultInstance().getMaxStackSize());
     }
     // Ordinary jobs can reuse a partially filled box but never mix unrelated contents.
+    private boolean recoverable(Minecraft mc,ItemStack box,int space){
+        if(box.getCount()==1)return true;
+        int smallest=Integer.MAX_VALUE;
+        for(int i=0;i<36;i++){
+            var stack=mc.player.getInventory().getItem(i);
+            if(stack.is(item))smallest=Math.min(smallest,stack.getCount());
+        }
+        return StoragePlan.recoverable(box.getCount(),emptySlots(mc),smallest,space);
+    }
     private int overflowBox(Minecraft mc){
         int best=-1,most=-1;
         for(int i=0;i<36;i++){
             var s=mc.player.getInventory().getItem(i);
             int n=contents(s);
-            if(n<0||n>=capacity||n<=most)continue;
+            if(n<0||n>=capacity||n<=most||!recoverable(mc,s,capacity-n))continue;
             if(n>0&&InventoryJob.contents(s).stream().anyMatch(v->!v.isEmpty()
                     &&!ItemStack.isSameItemSameComponents(v,item.getDefaultInstance())))continue;
             best=i;most=n;
@@ -95,7 +104,7 @@ final class ShulkerPacking {
     String blocked(Minecraft mc){
         if(loose(mc)==0)return "Inventory full. Free one slot to pick up the first target item.";
         if(boxesRequired&&stored>=limit)return "Reserved boxes filled. Free one slot for the remaining items.";
-        return "Inventory full. Add an empty shulker or a box with only this target item and room.";
+        return "No usable shulker. Free a slot for pickup or add an empty box.";
     }
     private boolean inventoryReady(Minecraft mc){return mc.player.containerMenu==mc.player.inventoryMenu&&mc.player.inventoryMenu.getCarried().isEmpty()&&mc.gui.screen()==null;}
     private int findBox(Minecraft mc,ItemStack wanted){
@@ -224,6 +233,7 @@ final class ShulkerPacking {
                 sourceStack=inv.getItem(source).copy();candidate=sourceStack.copyWithCount(1);
                 boxBlock=((BlockItem)candidate.getItem()).getBlock();
                 beforeFill=expectedCount=contents(candidate);
+                if(!recoverable(mc,sourceStack,capacity-beforeFill))return fail(mc,"Free one slot to retrieve the filled shulker.");
                 site=findSite(mc);
                 if(site==null)return fail(mc,"No open adjacent shulker site. Move to level ground, then #resume.");
                 previousSlot=inv.getSelectedSlot();
@@ -291,9 +301,12 @@ final class ShulkerPacking {
                 if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu)||menu.containerId!=openedMenu||!menu.getCarried().isEmpty())return fail(mc,"Shulker menu changed.");
                 int n=menuCount(menu);if(n!=expectedCount)return fail(mc,"Shulker contents changed unexpectedly.");
                 int slot=-1;
+                boolean needSlot=emptySlots(mc)==0;
                 if(n<capacity)for(int i=27;i<menu.slots.size();i++){
                     var stack=menu.getSlot(i).getItem();
-                    if(stack.is(item)&&(slot<0||stack.getCount()>menu.getSlot(slot).getItem().getCount()))slot=i;
+                    if(!stack.is(item))continue;
+                    int previous=slot<0?0:menu.getSlot(slot).getItem().getCount();
+                    if(slot<0||(needSlot?stack.getCount()<previous:stack.getCount()>previous))slot=i;
                 }
                 if(slot<0){
                     if(n==beforeFill)return fail(mc,"Nothing transferred. Check the open box.");
@@ -309,7 +322,7 @@ final class ShulkerPacking {
                 if(!(mc.player.containerMenu instanceof ShulkerBoxMenu menu)||menu.containerId!=openedMenu||!menu.getCarried().isEmpty())return fail(mc,"Shulker changed while moving items.");
                 if(menuCount(menu)!=expectedCount)return true;
                 var remaining=menu.getSlot(movedSlot).getItem();
-                if(remainingCount>0&&(!remaining.is(item)||remaining.getCount()!=remainingCount))return true;
+                if(remainingCount>0&&(!remaining.is(item)||remaining.getCount()<remainingCount))return true;
                 next(Phase.FILL,ticks,1);
             }
             case CLOSED -> {
