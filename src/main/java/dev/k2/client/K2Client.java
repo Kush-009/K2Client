@@ -109,19 +109,19 @@ public final class K2Client implements ClientModInitializer {
         lagServer=null;lagPlayer=null;lagParent=null;lagOldWorld=null;
         rejoinConnecting=false;rejoinReadyAt=-1;rejoinAt=rejoinDeadline=0;
     }
-    private void startLagRejoin(Minecraft mc){
+    private void startLagRejoin(Minecraft mc,String cause){
         ServerData server=mc.getCurrentServer();
         if(!config.rejoin||!running||!mine||navigating||mc.hasSingleplayerServer()||server==null
                 ||mc.player==null||mc.gui.screen()!=null||recovering||maintenance.active()
                 ||(packing!=null&&packing.active())||rejoinAttempts>=REJOIN_LIMIT||ticks-lastRejoin<REJOIN_COOLDOWN){
-            pause(mc,"Block acknowledgement timed out. Check connection and server permissions; automatic rejoin unavailable or on cooldown.");return;
+            pause(mc,cause+". Check connection and server permissions; automatic rejoin unavailable or on cooldown.");return;
         }
-        // Only initiate from a live mining session with a prolonged unacknowledged target.
+        // Only initiate from a live mining session during bounded recovery.
         // A server-originated kick, disconnect or login refusal never schedules a rejoin.
         lagServer=server;lagPlayer=mc.player.getUUID();lagOldWorld=mc.level;
         lagParent=new JoinMultiplayerScreen(new TitleScreen());rejoinAttempts++;lastRejoin=ticks;
         rejoinAt=ticks+REJOIN_WAIT;rejoinDeadline=rejoinAt+REJOIN_TIMEOUT;
-        pause(mc,"Connection stalled. Rejoining the same server in 10 seconds ("+rejoinAttempts+"/"+REJOIN_LIMIT+").");
+        pause(mc,cause+". Rejoining the same server in 10 seconds ("+rejoinAttempts+"/"+REJOIN_LIMIT+").");
         try{mc.disconnect(lagParent,false);}
         catch(Exception e){clearLagRejoin();pause(mc,"Automatic disconnect failed; reconnect manually.");}
     }
@@ -161,15 +161,20 @@ public final class K2Client implements ClientModInitializer {
     private boolean avoidsRestoredArea(BlockPos p){return restoration.excludes(p.getX(),p.getZ());}
     private void recoverRestoredTarget(Minecraft mc){
         BlockPos failed=observedBreak;
-        int streak=restoration.restored(failed.getX(),failed.getZ());
+        restoration.restored(failed.getX(),failed.getZ());
         resetBreakDelay();release(mc);resetRoute();
-        if(streak>=RestorationRecovery.LIMIT){
-            pause(mc,"Stopped after four consecutive restored blocks. Check server latency, falling sand and permissions before resuming.");return;
+        int count=restoration.total();
+        if(count>=RestorationRecovery.LIMIT){
+            // One reconnect per job for repeated restorations, never retry excluded patches.
+            if(config.rejoin&&restoration.beginRejoin()){
+                startLagRejoin(mc,"Four restored targets across mining areas");return;
+            }
+            pause(mc,"Stopped after four restored targets. Check server latency, falling sand and permissions before resuming.");return;
         }
         // Preserve the mining job, inventory baseline, and reserved boxes. Start a new
         // scan with the failed patch excluded; never re-attack the restored block.
         begin(mc);nextAction=Math.max(nextAction,ticks+20);
-        tell(mc,"Block restored ("+streak+"/"+RestorationRecovery.LIMIT+"). Moving to another mining area.");
+        tell(mc,"Block restored ("+count+"/"+RestorationRecovery.LIMIT+" total). Moving to another mining area.");
     }
     private BreakAcknowledgements acknowledgements(Minecraft mc){return (BreakAcknowledgements)(Object)mc.level;}
     private void resetBreakDelay(){
@@ -192,7 +197,7 @@ public final class K2Client implements ClientModInitializer {
         if(acknowledgements(mc).k2$acknowledgedSequence()<breakSequence){
             // Do not cross onto the predicted block before the server confirms it.
             stopMovement(mc);
-            if(ticks>=ackDeadline){if(observedTarget)startLagRejoin(mc);else pause(mc,"Obstruction acknowledgement timed out. Check connection and server permissions.");}
+            if(ticks>=ackDeadline){if(observedTarget)startLagRejoin(mc,"Block acknowledgement timed out");else pause(mc,"Obstruction acknowledgement timed out. Check connection and server permissions.");}
             return true;
         }
         if(observedBlock!=null&&mc.level.getBlockState(observedBreak).getBlock()==observedBlock){
@@ -436,7 +441,7 @@ public final class K2Client implements ClientModInitializer {
                 } catch(NumberFormatException e){tell(mc,"Invalid coordinates.");}
             }
             case "pause" -> pause(mc,"Paused.");
-            case "resume" -> { if(packing!=null&&packing.active()){tell(mc,"Check and retrieve the placed shulker, then start a new mining job.");return;} if(!targets.isEmpty()||navigating) { restoration.confirmed();resetAiTask();running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
+            case "resume" -> { if(packing!=null&&packing.active()){tell(mc,"Check and retrieve the placed shulker, then start a new mining job.");return;} if(!targets.isEmpty()||navigating) { restoration.reviewed();resetAiTask();running=true; if(navigating)resetRoute();else begin(mc); tell(mc,"Resumed."); } }
             case "status" -> tell(mc,"Running="+running+", mine="+mine+", targets="+targets.keySet()+", RTP="+autoRtp+", recovering="+recovering);
             case "rtp" -> { if(!arg.equals("on")&&!arg.equals("off")) { tell(mc,"Use #rtp on/off"); return; } autoRtp=arg.equals("on"); config.rtp=autoRtp;config.save(); tell(mc,"RTP "+autoRtp+" (local server plugin required)"); }
             case "healcmd" -> { healCommand=arg.equals("off")?"":arg.replaceFirst("^/",""); config.heal=healCommand;config.save(); tell(mc,"Recovery command configured."); }
