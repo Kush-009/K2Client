@@ -1,4 +1,4 @@
-# K2Client 0.9.2
+# K2Client 0.9.3
 Minecraft 26.4 Fabric experimental local automation. Supports single-player and multiplayer, including remotely hosted servers. Use automation only where permitted.
 
 ## Commands
@@ -61,3 +61,6 @@ After an acknowledged target block is restored, stop attacking it and exclude it
 
 ## Lag reconnect (0.9.2)
 F7 > Recovery > Rejoin on prolonged lag (on by default), or #rejoin on/off. If a mining target's vanilla prediction has not been acknowledged for 240 client ticks (about 12 seconds at normal client tick rate), stop input, disconnect locally, wait 200 client ticks, and reconnect using the normal connection screen to the same server address. Resume the existing mining job only after the same player and server are present, the world changes, menus close, and a short stabilization wait passes. At most three lag reconnects per mining job, with at least 60 seconds between attempts. Explicit server disconnects, kick/ban screens, failed login, cancelled connections, tunnel obstruction timeouts and active shulker/repair transactions do not trigger this behavior. The fourth consecutive restored-target stop remains unchanged. This cannot fix persistent network or server performance issues; use only where automation is allowed. Live reconnect behavior has not been tested.
+
+## Intermittent restoration recovery (0.9.3)
+A separate cumulative counter tracks restored targets across the mining job even if successful breaks occur between restorations. First three restorations exclude the affected areas and rescan. The fourth triggers at most one restoration-related reconnect per mining job, using the normal connection flow and existing cooldown when enabled. After reconnecting, four more restorations stop mining; if reconnect is disabled or unavailable, stop on the first four. No retry in excluded areas. Existing unacknowledged-block timeout reconnect behavior remains bounded separately, within the overall three-rejoin limit. Block restorations can also mean falling sand or server protection rather than lag. Check server conditions and permissions. A successful break does not clear the cumulative counter. Manual resume starts a fresh count but does not restore the one-reconnect allowance or excluded areas.
