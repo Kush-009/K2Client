@@ -4,6 +4,13 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -91,6 +98,65 @@ public final class K2Client implements ClientModInitializer {
     private boolean observedTarget, activeTarget;
     private int nextBreakTick,breakSequence=-1,ackDeadline,inputSequence=-1,attackStarted;
     private boolean attackOwned;
+    private static final int REJOIN_LIMIT=3,REJOIN_WAIT=200,REJOIN_COOLDOWN=1200,REJOIN_TIMEOUT=1200;
+    private ServerData lagServer;
+    private UUID lagPlayer;
+    private Screen lagParent;
+    private Object lagOldWorld;
+    private int rejoinAttempts,rejoinAt,rejoinDeadline,rejoinReadyAt=-1,lastRejoin=-REJOIN_COOLDOWN;
+    private boolean rejoinConnecting;
+    private void clearLagRejoin(){
+        lagServer=null;lagPlayer=null;lagParent=null;lagOldWorld=null;
+        rejoinConnecting=false;rejoinReadyAt=-1;rejoinAt=rejoinDeadline=0;
+    }
+    private void startLagRejoin(Minecraft mc){
+        ServerData server=mc.getCurrentServer();
+        if(!config.rejoin||!running||!mine||navigating||mc.hasSingleplayerServer()||server==null
+                ||mc.player==null||mc.gui.screen()!=null||recovering||maintenance.active()
+                ||(packing!=null&&packing.active())||rejoinAttempts>=REJOIN_LIMIT||ticks-lastRejoin<REJOIN_COOLDOWN){
+            pause(mc,"Block acknowledgement timed out. Check connection and server permissions; automatic rejoin unavailable or on cooldown.");return;
+        }
+        // Only initiate from a live mining session with a prolonged unacknowledged target.
+        // A server-originated kick, disconnect or login refusal never schedules a rejoin.
+        lagServer=server;lagPlayer=mc.player.getUUID();lagOldWorld=mc.level;
+        lagParent=new JoinMultiplayerScreen(new TitleScreen());rejoinAttempts++;lastRejoin=ticks;
+        rejoinAt=ticks+REJOIN_WAIT;rejoinDeadline=rejoinAt+REJOIN_TIMEOUT;
+        pause(mc,"Connection stalled. Rejoining the same server in 10 seconds ("+rejoinAttempts+"/"+REJOIN_LIMIT+").");
+        try{mc.disconnect(lagParent,false);}
+        catch(Exception e){clearLagRejoin();pause(mc,"Automatic disconnect failed; reconnect manually.");}
+    }
+    private boolean pollLagRejoin(Minecraft mc){
+        if(lagServer==null)return false;
+        if(!config.rejoin||ticks>=rejoinDeadline){
+            clearLagRejoin();pause(mc,"Automatic rejoin cancelled or timed out.");return true;
+        }
+        if(!rejoinConnecting){
+            if(mc.gui.screen() instanceof DisconnectedScreen){clearLagRejoin();pause(mc,"Server disconnected; manual review required.");return true;}
+            if(ticks<rejoinAt)return true;
+            if(mc.level!=null||mc.gui.screen()!=lagParent){
+                clearLagRejoin();pause(mc,"Automatic rejoin cancelled; screen or connection changed.");return true;
+            }
+            rejoinConnecting=true;message="Rejoining server...";
+            try{ConnectScreen.startConnecting(lagParent,mc,ServerAddress.parseString(lagServer.ip),lagServer,false,null);}
+            catch(Exception e){clearLagRejoin();pause(mc,"Automatic rejoin failed; connect manually.");}
+            return true;
+        }
+        if(mc.gui.screen() instanceof DisconnectedScreen||mc.gui.screen()==lagParent){
+            clearLagRejoin();pause(mc,"Reconnect cancelled or refused; connect manually.");return true;
+        }
+        if(mc.level==null||mc.player==null){rejoinReadyAt=-1;return true;}
+        ServerData current=mc.getCurrentServer();
+        if(mc.level==lagOldWorld)return true;
+        if(current==null||!current.ip.equals(lagServer.ip)||!mc.player.getUUID().equals(lagPlayer)){
+            clearLagRejoin();pause(mc,"Connected to a different session; mining not resumed.");return true;
+        }
+        if(mc.gui.screen()!=null){rejoinReadyAt=-1;return true;}
+        if(rejoinReadyAt<0){rejoinReadyAt=ticks+40;return true;}
+        if(ticks<rejoinReadyAt)return true;
+        clearLagRejoin();world=mc.level;previousHealth=-1;lastToolSlot=-1;lastToolItem=null;
+        resetAiTask();running=true;begin(mc);tell(mc,"Rejoined the same server. Mining resumed.");
+        return true;
+    }
     private final RestorationRecovery restoration=new RestorationRecovery();
     private boolean avoidsRestoredArea(BlockPos p){return restoration.excludes(p.getX(),p.getZ());}
     private void recoverRestoredTarget(Minecraft mc){
@@ -113,7 +179,7 @@ public final class K2Client implements ClientModInitializer {
     private void recordObservedBreak(BlockPos pos){
         observedBreak=pos.immutable();observedBlock=breakingBlock;observedTarget=activeTarget;
         activeBreak=null;breakingBlock=null;activeTarget=false;
-        releaseAttack(Minecraft.getInstance());breaking=false;nextBreakTick=ticks+(observedTarget&&surfaceMining()&&config.surfaceSweep?0:config.mineDelay);ackDeadline=ticks+120;
+        releaseAttack(Minecraft.getInstance());breaking=false;nextBreakTick=ticks+(observedTarget&&surfaceMining()&&config.surfaceSweep?0:config.mineDelay);ackDeadline=ticks+(config.rejoin&&observedTarget?240:120);
         // Never walk onto predicted terrain until the server confirms the break.
         stopMovement(Minecraft.getInstance());
     }
@@ -126,7 +192,7 @@ public final class K2Client implements ClientModInitializer {
         if(acknowledgements(mc).k2$acknowledgedSequence()<breakSequence){
             // Do not cross onto the predicted block before the server confirms it.
             stopMovement(mc);
-            if(ticks>=ackDeadline)pause(mc,"Block acknowledgement timed out. Check connection and server permissions.");
+            if(ticks>=ackDeadline){if(observedTarget)startLagRejoin(mc);else pause(mc,"Obstruction acknowledgement timed out. Check connection and server permissions.");}
             return true;
         }
         if(observedBlock!=null&&mc.level.getBlockState(observedBreak).getBlock()==observedBlock){
@@ -261,7 +327,7 @@ public final class K2Client implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             if (!message.startsWith("#")) return true;
             String command = message.substring(1).strip();
-            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|ai|help)(\\s.*)?")) return true;
+            if (!command.matches("(?is)(find|mine|goto|stop|pause|resume|status|rtp|healcmd|safehome|homecmd|shopcmd|repair|ai|rejoin|help)(\\s.*)?")) return true;
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> handle(mc, command));
             return false;
@@ -286,6 +352,7 @@ public final class K2Client implements ClientModInitializer {
         if(eating){mc.options.keyUse.setDown(false);eating=false;}
     }
     private void stop(Minecraft mc) {
+        clearLagRejoin();rejoinAttempts=0;lastRejoin=ticks-REJOIN_COOLDOWN;
         restoration.clear();
         if(packing!=null){packing.cancel(mc);packing=null;}resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();release(mc); running = recovering = false; targets.clear(); wanted.clear();
         PickupGuard.clear();jobEpoch++;if(inventoryJob!=null)inventoryJob.cancel();inventoryJob=null;inventoryPending=false;
@@ -306,9 +373,11 @@ public final class K2Client implements ClientModInitializer {
             tell(mc,"#goto x y z | #pause | #resume | #stop | #status | F7 settings");
             tell(mc,"#repair on/off | #shopcmd <local command> | F7 > Tools");
             tell(mc,"#ai on/off/status | F7 > AI | optional local API key");
+            tell(mc,"#rejoin on/off | F7 > Recovery");
             return;
         }
         if(cmd.equals("stop")) { stop(mc); tell(mc,"Stopped."); return; }
+        if(cmd.equals("rejoin")){if(arg.equalsIgnoreCase("on")||arg.equalsIgnoreCase("off")){config.rejoin=arg.equalsIgnoreCase("on");config.save();}tell(mc,"Lag reconnect: "+(config.rejoin?"on":"off"));return;}
         if(cmd.equals("safehome")){if(arg.isBlank()){tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
             if(!arg.equalsIgnoreCase("off")&&!arg.matches("[A-Za-z0-9_.-]{1,40}")){tell(mc,"Use a simple home name or number.");return;}
             config.safeHome=arg.equalsIgnoreCase("off")?"":arg;config.save();tell(mc,"Safe home: "+(config.safeHome.isBlank()?"off":config.safeHome));return;}
@@ -393,6 +462,7 @@ public final class K2Client implements ClientModInitializer {
     }
     private void tick(Minecraft mc) {
         ticks++;
+        if(pollLagRejoin(mc))return;
         while(menuKey.consumeClick()) { if(mc.gui.screen()==null){if(packing!=null&&packing.active()){pause(mc,"Packing interrupted; check the box before restarting.");}release(mc);mc.gui.setScreen(new ClientMenu(this));} }
         if(mc.level==null||mc.player==null||!allowed(mc)) { stop(mc); world=null; autoRtp=config.rtp; healCommand=config.heal; return; }
         if(world!=mc.level) { restoration.clearAreas();if(packing!=null&&packing.active()){packing.cancel(mc);world=mc.level;pause(mc,"World changed during shulker packing; check the placed box.");return;} resetAiTask();maintenance.cancel(mc);lastToolSlot=-1;lastToolItem=null;resetBreakDelay();world=mc.level; previousHealth=-1; if(running){if(navigating)resetRoute();else begin(mc);} }
